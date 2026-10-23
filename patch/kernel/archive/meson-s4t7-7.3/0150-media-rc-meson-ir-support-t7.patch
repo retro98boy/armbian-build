@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] media: rc: meson-ir: support the T7 receiver
+
+Enable the receiver bus clock and use raw IR reception on T7 so rc-core
+can decode multiple protocols in software.
+
+---
+diff --git a/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi b/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
+index 7e8167f..cf1645f 100644
+--- a/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
++++ b/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
+@@ -1301,6 +1301,14 @@
+ 				status = "disabled";
+ 			};
+ 
++			ir: ir-receiver@84040 {
++				compatible = "amlogic,t7-ir";
++				reg = <0x0 0x84040 0x0 0x30>;
++				interrupts = <GIC_SPI 22 IRQ_TYPE_EDGE_RISING>;
++				clocks = <&clkc_periphs CLKID_SYS_IR_CTRL>;
++				status = "disabled";
++			};
++
+ 			sd_emmc_a: mmc@88000 {
+ 				compatible = "amlogic,t7-mmc", "amlogic,meson-axg-mmc";
+ 				reg = <0x0 0x88000 0x0 0x800>;
+diff --git a/drivers/media/rc/meson-ir.c b/drivers/media/rc/meson-ir.c
+index 272ebb0..71da701 100644
+--- a/drivers/media/rc/meson-ir.c
++++ b/drivers/media/rc/meson-ir.c
+@@ -5,6 +5,7 @@
+  * Copyright (C) 2014 Beniamino Galvani <b.galvani@gmail.com>
+  */
+ 
++#include <linux/clk.h>
+ #include <linux/device.h>
+ #include <linux/err.h>
+ #include <linux/interrupt.h>
+@@ -449,6 +450,7 @@ static int meson_ir_probe(struct platform_device *pdev)
+ 	void __iomem *res_start;
+ 	const char *map_name;
+ 	struct meson_ir *ir;
++	struct clk *clk;
+ 	int irq, ret;
+ 
+ 	ir = devm_kzalloc(dev, sizeof(struct meson_ir), GFP_KERNEL);
+@@ -461,6 +463,10 @@ static int meson_ir_probe(struct platform_device *pdev)
+ 
+ 	ir->param = match_data;
+ 
++	clk = devm_clk_get_optional_enabled(dev, NULL);
++	if (IS_ERR(clk))
++		return dev_err_probe(dev, PTR_ERR(clk), "failed to enable clock\n");
++
+ 	res_start = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(res_start))
+ 		return PTR_ERR(res_start);
+@@ -621,6 +627,12 @@ static const struct of_device_id meson_ir_match[] = {
+ 	}, {
+ 		.compatible = "amlogic,meson-s4-ir",
+ 		.data = &meson_s4_ir_param,
++	}, {
++		.compatible = "amlogic,t7-ir",
++		.data = &(const struct meson_ir_param) {
++			.support_hw_decoder = false,
++			.max_register = IR_DEC_FRAME1,
++		},
+ 	},
+ 	{},
+ };

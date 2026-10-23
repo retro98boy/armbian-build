@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xianwei Zhao <xianwei.zhao@amlogic.com>
+Date: Thu, 24 Sep 2026 05:51:10 +0000
+Subject: [PATCH] arm64: dts: amlogic: t7: add SPICC3 support
+
+Link: https://lore.kernel.org/linux-amlogic/20260924-t7-node-new-v2-3-319d3c19b4b2@amlogic.com/
+
+---
+diff --git a/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi b/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
+index 82c06b9..7e8167f 100644
+--- a/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
++++ b/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
+@@ -1213,6 +1213,19 @@
+ 				reg = <0x0 0x48000 0x0 0x1c>;
+ 			};
+ 
++			spicc3: spi@4a000 {
++				compatible = "amlogic,t7-spicc", "amlogic,meson-g12a-spicc";
++				reg = <0x0 0x4a000 0x0 0x44>;
++				power-domains = <&pwrc PWRC_T7_SPICC3_ID>;
++				interrupts = <GIC_SPI 189 IRQ_TYPE_LEVEL_HIGH>;
++				clocks = <&clkc_periphs CLKID_SYS_SPICC3>,
++					 <&clkc_periphs CLKID_SPICC3>;
++				clock-names = "core", "pclk";
++				#address-cells = <1>;
++				#size-cells = <0>;
++				status = "disabled";
++			};
++
+ 			pwm_ab: pwm@58000 {
+ 				compatible = "amlogic,t7-pwm", "amlogic,meson-s4-pwm";
+ 				reg = <0x0 0x58000 0x0 0x24>;

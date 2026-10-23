@@ -1,0 +1,2 @@
+# Enable the software decoders; a remote-specific keymap can override them.
+ACTION=="add", SUBSYSTEM=="rc", KERNELS=="fe084040.ir-receiver", ATTR{protocols}="+nec +rc-5 +rc-5-sz +rc-6 +jvc +sony +sanyo +sharp +mce_kbd +xmp +imon +rc-mm"

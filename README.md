@@ -11,8 +11,8 @@
 | GOODMOBI A02              | 本仓库      | 持有        | mainline U-Boot                          |
 | Elo Backpack5 RK3588S     | 本仓库      | 持有        | mainline U-Boot                          |
 | DAMO Cockpit8250          | 本仓库      | 持有        | XBL/ABL or U-Boot/GRUB                   |
-| CoreLab TVPro T7 8G Version      | 本仓库      | 持有         | compile from retro98boy/coreelec-u-boot |
-| AOC 65T33Z T7 4G Version  | 本仓库      | 持有         | compile from retro98boy/coreelec-u-boot |
+| CoreLab TVPro             | 本仓库      | 持有         | khadas/u-boot khadas-vims-v2019.01-mainline |
+| AOC 65T33Z                | 本仓库      | 持有         | khadas/u-boot khadas-vims-v2019.01-mainline |
 | OneThing Cloud OES        | 本仓库      | 不再持有     | vendor U-Boot (secure boot)              |
 | OneThing Cloud OES Plus   | 本仓库      | 持有        | vendor U-Boot (secure boot)              |
 | SMART AM40                | 已提交上游   | 持有        | mainline U-Boot                          |
