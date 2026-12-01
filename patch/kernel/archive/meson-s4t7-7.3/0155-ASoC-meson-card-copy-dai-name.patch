@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] ASoC: meson: card: copy parsed DAI name
+
+Copy the DAI name returned by snd_soc_of_get_dlc() so the sound card
+retains a valid string if the component driver is unloaded and reloaded.
+
+---
+diff --git a/sound/soc/meson/meson-card-utils.c b/sound/soc/meson/meson-card-utils.c
+index 24332f2..c8b5dc9 100644
+--- a/sound/soc/meson/meson-card-utils.c
++++ b/sound/soc/meson/meson-card-utils.c
+@@ -81,7 +81,16 @@ int meson_card_parse_dai(struct snd_soc_card *card,
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "can't parse dai\n");
+ 
+-	return ret;
++	if (dlc->dai_name) {
++		dlc->dai_name = devm_kstrdup_const(dev, dlc->dai_name, GFP_KERNEL);
++		if (!dlc->dai_name) {
++			of_node_put(dlc->of_node);
++			dlc->of_node = NULL;
++			return -ENOMEM;
++		}
++	}
++
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(meson_card_parse_dai);
+ 

@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] ASoC: meson: add T7 TODDR support
+
+Select T7 capture inputs through the five-bit source field.
+Share the SM1 input routes and restrict T7 capture to even channel counts.
+
+---
+diff --git a/sound/soc/meson/axg-card.c b/sound/soc/meson/axg-card.c
+index c36f727..61fdcc4 100644
+--- a/sound/soc/meson/axg-card.c
++++ b/sound/soc/meson/axg-card.c
+@@ -290,7 +290,8 @@ static int axg_card_parse_tdm(struct snd_soc_card *card,
+ 
+ static int axg_card_cpu_is_capture_fe(struct device_node *np)
+ {
+-	return of_device_is_compatible(np, DT_PREFIX "axg-toddr");
++	return of_device_is_compatible(np, DT_PREFIX "axg-toddr") ||
++		of_device_is_compatible(np, DT_PREFIX "t7-toddr");
+ }
+ 
+ static int axg_card_cpu_is_playback_fe(struct device_node *np)
+diff --git a/sound/soc/meson/axg-toddr.c b/sound/soc/meson/axg-toddr.c
+index 03512da..1f2f75f 100644
+--- a/sound/soc/meson/axg-toddr.c
++++ b/sound/soc/meson/axg-toddr.c
+@@ -25,6 +25,8 @@
+ #define CTRL0_TODDR_LSB_POS		GENMASK(7, 3)
+ #define CTRL1_TODDR_FORCE_FINISH	BIT(25)
+ #define CTRL1_SEL_SHIFT			28
++#define CTRL1_T7_SEL_SHIFT		26
++#define CTRL1_T7_SEL_MASK		0x1f
+ 
+ #define TODDR_MSB_POS	31
+ 
+@@ -325,8 +327,104 @@ static const struct axg_fifo_match_data sm1_toddr_match_data = {
+ 	.dai_drv		= &g12a_toddr_dai_drv
+ };
+ 
++static const unsigned int t7_toddr_sel_values[] = {
++	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
++};
++
++static SOC_VALUE_ENUM_SINGLE_DECL(t7_toddr_sel_enum, FIFO_CTRL1, CTRL1_T7_SEL_SHIFT,
++				  CTRL1_T7_SEL_MASK, sm1_toddr_sel_texts,
++				  t7_toddr_sel_values);
++
++static const struct snd_kcontrol_new t7_toddr_in_mux =
++	SOC_DAPM_ENUM("Input Source", t7_toddr_sel_enum);
++
++static const struct snd_soc_dapm_widget t7_toddr_dapm_widgets[] = {
++	SND_SOC_DAPM_MUX("SRC SEL", SND_SOC_NOPM, 0, 0, &t7_toddr_in_mux),
++	SND_SOC_DAPM_AIF_IN("IN 0",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 1",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 2",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 3",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 4",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 5",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 6",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 7",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 8",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 9",  NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 10", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 11", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 12", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 13", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 14", NULL, 0, SND_SOC_NOPM, 0, 0),
++	SND_SOC_DAPM_AIF_IN("IN 15", NULL, 0, SND_SOC_NOPM, 0, 0),
++};
++
++static const struct snd_soc_component_driver t7_toddr_component_drv = {
++	.dapm_widgets		= t7_toddr_dapm_widgets,
++	.num_dapm_widgets	= ARRAY_SIZE(t7_toddr_dapm_widgets),
++	.dapm_routes		= sm1_toddr_dapm_routes,
++	.num_dapm_routes	= ARRAY_SIZE(sm1_toddr_dapm_routes),
++	.open			= axg_fifo_pcm_open,
++	.close			= axg_fifo_pcm_close,
++	.hw_params		= g12a_fifo_pcm_hw_params,
++	.hw_free		= axg_fifo_pcm_hw_free,
++	.pointer		= axg_fifo_pcm_pointer,
++	.trigger		= axg_fifo_pcm_trigger,
++	.legacy_dai_naming	= 1,
++};
++
++static int t7_toddr_dai_startup(struct snd_pcm_substream *substream,
++				struct snd_soc_dai *dai)
++{
++	int ret;
++
++	ret = g12a_toddr_dai_startup(substream, dai);
++	if (ret)
++		return ret;
++
++	/* Odd-channel capture can swap the channels of a later stream. */
++	ret = snd_pcm_hw_constraint_step(substream->runtime, 0,
++					 SNDRV_PCM_HW_PARAM_CHANNELS, 2);
++	if (ret) {
++		axg_toddr_dai_shutdown(substream, dai);
++		return ret;
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_dai_ops t7_toddr_ops = {
++	.prepare	= g12a_toddr_dai_prepare,
++	.hw_params	= axg_toddr_dai_hw_params,
++	.startup	= t7_toddr_dai_startup,
++	.shutdown	= axg_toddr_dai_shutdown,
++	.pcm_new	= axg_toddr_pcm_new,
++};
++
++static struct snd_soc_dai_driver t7_toddr_dai_drv = {
++	.name = "TODDR",
++	.capture = {
++		.stream_name	= "Capture",
++		.channels_min	= 2,
++		.channels_max	= AXG_FIFO_CH_MAX,
++		.rates		= SNDRV_PCM_RATE_CONTINUOUS,
++		.rate_min	= 5515,
++		.rate_max	= 768000,
++		.formats	= AXG_FIFO_FORMATS,
++	},
++	.ops		= &t7_toddr_ops,
++};
++
++static const struct axg_fifo_match_data t7_toddr_match_data = {
++	.field_threshold	= REG_FIELD(FIFO_CTRL1, 12, 23),
++	.component_drv		= &t7_toddr_component_drv,
++	.dai_drv		= &t7_toddr_dai_drv,
++};
++
+ static const struct of_device_id axg_toddr_of_match[] = {
+ 	{
++		.compatible = "amlogic,t7-toddr",
++		.data = &t7_toddr_match_data,
++	}, {
+ 		.compatible = "amlogic,axg-toddr",
+ 		.data = &axg_toddr_match_data,
+ 	}, {

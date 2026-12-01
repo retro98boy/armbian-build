@@ -1,0 +1,41 @@
+From 6f86aab14274f6ebed79a275e35c16bd48e1de7e Mon Sep 17 00:00:00 2001
+From: Jerome Brunet <jbrunet@baylibre.com>
+Date: Fri, 30 Oct 2026 17:29:54 +0100
+Subject: [PATCH] ASoC: meson: card: unregister the card before freeing its
+ links
+
+The card is registered with devm, so it is only unregistered after
+meson_card_remove() has freed its links.
+
+Register the card without devm and unregister it in remove(), before
+freeing the links.
+
+Fixes: 7864a79f37b5 ("ASoC: meson: add axg sound card support")
+Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+Link: https://patch.msgid.link/20261030-meson-card-register-fixup-v1-2-6474985e94f6@baylibre.com
+Signed-off-by: Mark Brown <broonie@kernel.org>
+---
+ sound/soc/meson/meson-card-utils.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/meson/meson-card-utils.c b/sound/soc/meson/meson-card-utils.c
+index 3cdc73b3fe8b0f..24332f29047ad6 100644
+--- a/sound/soc/meson/meson-card-utils.c
++++ b/sound/soc/meson/meson-card-utils.c
+@@ -309,7 +309,7 @@ int meson_card_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto out_err;
+ 
+-	ret = devm_snd_soc_register_card(dev, &priv->card);
++	ret = snd_soc_register_card(&priv->card);
+ 	if (ret)
+ 		goto out_err;
+ 
+@@ -326,6 +326,7 @@ void meson_card_remove(struct platform_device *pdev)
+ 	struct snd_soc_card *card = platform_get_drvdata(pdev);
+ 	struct meson_card *priv = snd_soc_card_get_drvdata(card);
+ 
++	snd_soc_unregister_card(card);
+ 	meson_card_clean_references(priv);
+ }
+ EXPORT_SYMBOL_GPL(meson_card_remove);

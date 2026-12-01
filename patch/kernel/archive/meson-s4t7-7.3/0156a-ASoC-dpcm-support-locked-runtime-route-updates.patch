@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] ASoC: DPCM: support locked runtime route updates
+
+Reconnect a freed frontend to new backends for the next hw_params.
+Add locked runtime and mux helpers for serialized route changes.
+
+---
+diff --git a/include/sound/soc-dapm.h b/include/sound/soc-dapm.h
+index 33c4a3e..48a6687 100644
+--- a/include/sound/soc-dapm.h
++++ b/include/sound/soc-dapm.h
+@@ -670,6 +670,9 @@ int snd_soc_dapm_mixer_update_power(struct snd_soc_dapm_context *dapm,
+ int snd_soc_dapm_mux_update_power(struct snd_soc_dapm_context *dapm,
+ 		struct snd_kcontrol *kcontrol, int mux, struct soc_enum *e,
+ 		struct snd_soc_dapm_update *update);
++int snd_soc_dapm_mux_update_power_locked(struct snd_soc_dapm_context *dapm,
++					 struct snd_kcontrol *kcontrol, int mux,
++					 struct soc_enum *e);
+ 
+ /* dapm sys fs - used by the core */
+ extern struct attribute *snd_soc_dapm_dev_attrs[];
+diff --git a/include/sound/soc-dpcm.h b/include/sound/soc-dpcm.h
+index af24665..2da189f 100644
+--- a/include/sound/soc-dpcm.h
++++ b/include/sound/soc-dpcm.h
+@@ -120,6 +120,7 @@ struct snd_pcm_substream *
+ 
+ /* update audio routing between PCMs and any DAI links */
+ int snd_soc_dpcm_runtime_update(struct snd_soc_card *card);
++int snd_soc_dpcm_runtime_update_locked(struct snd_soc_card *card);
+ 
+ #ifdef CONFIG_DEBUG_FS
+ void soc_dpcm_debugfs_add(struct snd_soc_pcm_runtime *rtd);
+diff --git a/sound/soc/soc-dapm.c b/sound/soc/soc-dapm.c
+index 06b8531..cf135bf 100644
+--- a/sound/soc/soc-dapm.c
++++ b/sound/soc/soc-dapm.c
+@@ -2693,6 +2693,29 @@ int snd_soc_dapm_mux_update_power(struct snd_soc_dapm_context *dapm,
+ }
+ EXPORT_SYMBOL_GPL(snd_soc_dapm_mux_update_power);
+ 
++/* The caller holds the DPCM mutex. This function takes the DAPM mutex. */
++int snd_soc_dapm_mux_update_power_locked(struct snd_soc_dapm_context *dapm,
++					 struct snd_kcontrol *kcontrol, int mux,
++					 struct soc_enum *e)
++{
++	struct snd_soc_card *card = dapm->card;
++	int ret;
++
++	snd_soc_dpcm_mutex_assert_held(card);
++	snd_soc_dapm_mutex_lock(card);
++	ret = dapm_mux_update_power(card, kcontrol, NULL, mux, e);
++	snd_soc_dapm_mutex_unlock(card);
++	if (ret > 0) {
++		int update_ret = snd_soc_dpcm_runtime_update_locked(card);
++
++		snd_soc_ret(card->dev, update_ret, "%s() failed\n",
++			    "snd_soc_dpcm_runtime_update_locked");
++	}
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(snd_soc_dapm_mux_update_power_locked);
++
+ /* test and update the power status of a mixer or switch widget */
+ static int dapm_mixer_update_power(struct snd_soc_card *card,
+ 				   struct snd_kcontrol *kcontrol,
+diff --git a/sound/soc/soc-pcm.c b/sound/soc/soc-pcm.c
+index 3137c09..90b3cce 100644
+--- a/sound/soc/soc-pcm.c
++++ b/sound/soc/soc-pcm.c
+@@ -2696,9 +2696,8 @@ static int dpcm_run_update_startup(struct snd_soc_pcm_runtime *fe, int stream)
+ 	dev_dbg(fe->dev, "ASoC: runtime %s open on FE %s\n",
+ 		snd_pcm_direction_name(stream), fe->dai_link->name);
+ 
+-	/* Only start the BE if the FE is ready */
+-	if (fe->dpcm[stream].state == SND_SOC_DPCM_STATE_HW_FREE ||
+-		fe->dpcm[stream].state == SND_SOC_DPCM_STATE_CLOSE) {
++	/* Do not start a BE for a closed FE. */
++	if (fe->dpcm[stream].state == SND_SOC_DPCM_STATE_CLOSE) {
+ 		dev_err(fe->dev, "ASoC: FE %s is not ready %s\n",
+ 			fe->dai_link->name, dpcm_state_string(fe->dpcm[stream].state));
+ 		ret = -EINVAL;
+@@ -2710,8 +2709,9 @@ static int dpcm_run_update_startup(struct snd_soc_pcm_runtime *fe, int stream)
+ 	if (ret < 0)
+ 		goto disconnect;
+ 
+-	/* keep going if FE state is > open */
+-	if (fe->dpcm[stream].state == SND_SOC_DPCM_STATE_OPEN)
++	/* A freed FE still needs its new BEs open for the next hw_params. */
++	if (fe->dpcm[stream].state == SND_SOC_DPCM_STATE_OPEN ||
++	    fe->dpcm[stream].state == SND_SOC_DPCM_STATE_HW_FREE)
+ 		return 0;
+ 
+ 	ret = dpcm_be_dai_hw_params(fe, stream);
+@@ -2828,12 +2828,12 @@ static int soc_dpcm_fe_runtime_update(struct snd_soc_pcm_runtime *fe, int new)
+ /* Called by DAPM mixer/mux changes to update audio routing between PCMs and
+  * any DAI links.
+  */
+-int snd_soc_dpcm_runtime_update(struct snd_soc_card *card)
++int snd_soc_dpcm_runtime_update_locked(struct snd_soc_card *card)
+ {
+ 	struct snd_soc_pcm_runtime *fe;
+ 	int ret = 0;
+ 
+-	snd_soc_dpcm_mutex_lock(card);
++	snd_soc_dpcm_mutex_assert_held(card);
+ 	/* shutdown all old paths first */
+ 	for_each_card_rtds(card, fe) {
+ 		ret = soc_dpcm_fe_runtime_update(fe, 0);
+@@ -2849,6 +2849,15 @@ int snd_soc_dpcm_runtime_update(struct snd_soc_card *card)
+ 	}
+ 
+ out:
++	return ret;
++}
++
++int snd_soc_dpcm_runtime_update(struct snd_soc_card *card)
++{
++	int ret;
++
++	snd_soc_dpcm_mutex_lock(card);
++	ret = snd_soc_dpcm_runtime_update_locked(card);
+ 	snd_soc_dpcm_mutex_unlock(card);
+ 
+ 	return snd_soc_ret(card->dev, ret, "%s() failed\n", __func__);

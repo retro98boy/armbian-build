@@ -3,6 +3,13 @@
  * Copyright (c) 2022 Wesion, Inc. All rights reserved.
  */
 
+/*
+ * Based on armbian-build/cache/sources/linux-kernel-worktree/7.3__meson-s4t7__arm64/arch/arm64/boot/dts/amlogic/amlogic-t7-a311d2-khadas-vim4.dts
+ * branch: main
+ * Date: Dec 5, 2026
+ * Commit: 6e6e3d098cb62377e7be4327857e898eb35e4690
+ */
+
 #include "amlogic-t7.dtsi"
 #include <dt-bindings/gpio/amlogic,t7-periphs-pinctrl.h>
 #include <dt-bindings/gpio/gpio.h>
@@ -10,6 +17,7 @@
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/pwm/pwm.h>
+#include <dt-bindings/sound/meson-g12a-toacodec.h>
 
 / {
 	model = "CoreLab TVPro";
@@ -358,10 +366,21 @@
 		regulator-always-on;
 	};
 
+	analog_amplifier: analog-amplifier {
+		compatible = "simple-audio-amplifier";
+		sound-name-prefix = "AMP";
+		VCC-supply = <&vcc_5v>;
+		enable-gpios = <&gpio GPIOT_23 GPIO_ACTIVE_HIGH>;
+	};
+
 	sound {
 		compatible = "amlogic,axg-sound-card";
 		model = "CORELAB-TVPRO";
-		audio-aux-devs = <&tdmout_a>, <&tdmout_b>, <&tdmout_c>;
+		audio-aux-devs = <&tdmout_a>, <&tdmout_b>,
+				 <&tdmin_a>, <&tdmin_b>,
+				 <&analog_amplifier>;
+		audio-widgets = "Line", "Line In",
+				"Line", "Line Out";
 		audio-routing = "TDMOUT_A IN 0", "FRDDR_A OUT 0",
 				"TDMOUT_A IN 1", "FRDDR_B OUT 0",
 				"TDMOUT_A IN 2", "FRDDR_C OUT 0",
@@ -370,16 +389,22 @@
 				"TDMOUT_B IN 1", "FRDDR_B OUT 1",
 				"TDMOUT_B IN 2", "FRDDR_C OUT 1",
 				"TDM_B Playback", "TDMOUT_B OUT",
-				"TDMOUT_C IN 0", "FRDDR_A OUT 2",
-				"TDMOUT_C IN 1", "FRDDR_B OUT 2",
-				"TDMOUT_C IN 2", "FRDDR_C OUT 2",
-				"TDM_C Playback", "TDMOUT_C OUT",
-				"SPDIFOUT_A IN 0", "FRDDR_A OUT 3",
-				"SPDIFOUT_A IN 1", "FRDDR_B OUT 3",
-				"SPDIFOUT_A IN 2", "FRDDR_C OUT 3",
-				"SPDIFOUT_B IN 0", "FRDDR_A OUT 4",
-				"SPDIFOUT_B IN 1", "FRDDR_B OUT 4",
-				"SPDIFOUT_B IN 2", "FRDDR_C OUT 4";
+				"TOACODEC Capture A", "TDM_A Capture",
+				"TOACODEC Capture B", "TDM_B Capture",
+				"TDMIN_A IN 7", "TOACODEC Capture Out",
+				"TODDR_A IN 0", "TDMIN_A OUT",
+				"TODDR_B IN 0", "TDMIN_A OUT",
+				"TODDR_C IN 0", "TDMIN_A OUT",
+				"TDMIN_B IN 7", "TOACODEC Capture Out",
+				"TODDR_A IN 1", "TDMIN_B OUT",
+				"TODDR_B IN 1", "TDMIN_B OUT",
+				"TODDR_C IN 1", "TDMIN_B OUT",
+				"ACODEC AIL1", "Line In",
+				"ACODEC AIR1", "Line In",
+				"AMP INL", "ACODEC LO1L",
+				"AMP INR", "ACODEC LO1R",
+				"Line Out", "AMP OUTL",
+				"Line Out", "AMP OUTR";
 		clocks = <&hifi CLKID_HIFI_PLL>,
 			 <&mpll CLKID_MPLL0>,
 			 <&mpll CLKID_MPLL1>;
@@ -402,65 +427,73 @@
 			sound-dai = <&frddr_c>;
 		};
 
-		/* 8ch HDMI interface */
 		dai-link-3 {
+			sound-dai = <&toddr_a>;
+		};
+
+		dai-link-4 {
+			sound-dai = <&toddr_b>;
+		};
+
+		dai-link-5 {
+			sound-dai = <&toddr_c>;
+		};
+
+		dai-link-6 {
 			sound-dai = <&tdmif_a>;
 			dai-format = "i2s";
+			continuous-clock;
 			dai-tdm-slot-tx-mask-0 = <1 1>;
 			dai-tdm-slot-tx-mask-1 = <1 1>;
 			dai-tdm-slot-tx-mask-2 = <1 1>;
 			dai-tdm-slot-tx-mask-3 = <1 1>;
+			dai-tdm-slot-rx-mask-0 = <1 1>;
 			mclk-fs = <256>;
 
-			codec {
+			codec-0 {
 				sound-dai = <&tohdmitx TOHDMITX_I2S_IN_A>;
 			};
-		};
 
-		dai-link-4 {
-			sound-dai = <&tdmif_b>;
-			dai-format = "i2s";
-			dai-tdm-slot-tx-mask-0 = <1 1>;
-			mclk-fs = <256>;
-
-			codec {
-				sound-dai = <&tohdmitx TOHDMITX_I2S_IN_B>;
-			};
-		};
-
-		dai-link-5 {
-			sound-dai = <&tdmif_c>;
-			dai-format = "i2s";
-			dai-tdm-slot-tx-mask-0 = <1 1>;
-			mclk-fs = <256>;
-
-			codec {
-				sound-dai = <&tohdmitx TOHDMITX_I2S_IN_C>;
-			};
-		};
-
-		dai-link-6 {
-			sound-dai = <&spdifout_a>;
-
-			codec {
-				sound-dai = <&tohdmitx TOHDMITX_SPDIF_IN_A>;
+			codec-1 {
+				sound-dai = <&toacodec TOACODEC_IN_A>;
 			};
 		};
 
 		dai-link-7 {
-			sound-dai = <&spdifout_b>;
+			sound-dai = <&tdmif_b>;
+			dai-format = "i2s";
+			continuous-clock;
+			dai-tdm-slot-tx-mask-0 = <1 1>;
+			dai-tdm-slot-tx-mask-1 = <1 1>;
+			dai-tdm-slot-tx-mask-2 = <1 1>;
+			dai-tdm-slot-tx-mask-3 = <1 1>;
+			dai-tdm-slot-rx-mask-0 = <1 1>;
+			mclk-fs = <256>;
 
-			codec {
-				sound-dai = <&tohdmitx TOHDMITX_SPDIF_IN_B>;
+			codec-0 {
+				sound-dai = <&tohdmitx TOHDMITX_I2S_IN_B>;
+			};
+
+			codec-1 {
+				sound-dai = <&toacodec TOACODEC_IN_B>;
 			};
 		};
 
-		/* HDMI transmitter, fed from the TDM interfaces by tohdmitx */
+		/* HDMI transmitter codec-to-codec link. */
 		dai-link-8 {
 			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
 
 			codec {
 				sound-dai = <&hdmi_tx>;
+			};
+		};
+
+		/* Internal audio codec-to-codec link. */
+		dai-link-9 {
+			sound-dai = <&toacodec TOACODEC_OUT>;
+
+			codec {
+				sound-dai = <&acodec>;
 			};
 		};
 	};
@@ -498,6 +531,10 @@
 			cooling-device = <&fan 0 3>;
 		};
 	};
+};
+
+&acodec {
+	status = "okay";
 };
 
 &gpu_thermal {
@@ -592,6 +629,18 @@
 &cpu103 {
 	cpu-supply = <&vddcpub>;
 	operating-points-v2 = <&a53_opp_table>;
+};
+
+&frddr_a {
+	status = "okay";
+};
+
+&frddr_b {
+	status = "okay";
+};
+
+&frddr_c {
+	status = "okay";
 };
 
 &i2c_m_b {
@@ -779,6 +828,50 @@
 		reg = <0>;
 		spi-max-frequency = <3340000>;
 	};
+};
+
+&tdmif_a {
+	status = "okay";
+};
+
+&tdmif_b {
+	status = "okay";
+};
+
+&tdmout_a {
+	status = "okay";
+};
+
+&tdmout_b {
+	status = "okay";
+};
+
+&tdmin_a {
+	status = "okay";
+};
+
+&tdmin_b {
+	status = "okay";
+};
+
+&toacodec {
+	status = "okay";
+};
+
+&toddr_a {
+	status = "okay";
+};
+
+&toddr_b {
+	status = "okay";
+};
+
+&toddr_c {
+	status = "okay";
+};
+
+&tohdmitx {
+	status = "okay";
 };
 
 &uart_a {

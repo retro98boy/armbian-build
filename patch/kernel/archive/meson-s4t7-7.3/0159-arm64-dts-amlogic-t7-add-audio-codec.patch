@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] arm64: dts: amlogic: t7: add internal audio codec and glue
+
+Add separate nodes for the internal codec and its TDM interface.
+Select the T7 capture FIFO and TDMIN compatibles.
+
+---
+diff --git a/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi b/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
+index cf1645f..d14bf6b 100644
+--- a/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
++++ b/arch/arm64/boot/dts/amlogic/amlogic-t7.dtsi
+@@ -1152,6 +1152,17 @@
+ 				amlogic,has-chip-id;
+ 			};
+ 
++			acodec: audio-codec@1a000 {
++				compatible = "amlogic,t7-acodec";
++				reg = <0x0 0x1a000 0x0 0x24>;
++				clocks = <&clkc_periphs CLKID_SYS_ACODEC>;
++				clock-names = "pclk";
++				resets = <&reset RESET_ACODEC>;
++				#sound-dai-cells = <0>;
++				sound-name-prefix = "ACODEC";
++				status = "disabled";
++			};
++
+ 			a73_tsensor: temperature-sensor@20000 {
+ 				compatible = "amlogic,t7-thermal";
+ 				reg = <0x0 0x20000 0x0 0x50>;
+@@ -1672,8 +1683,7 @@
+ 	};
+ 
+ 	toddr_a: audio-controller@330100 {
+-		compatible = "amlogic,sm1-toddr",
+-				 "amlogic,axg-toddr";
++		compatible = "amlogic,t7-toddr";
+ 		reg = <0x0 0x330100 0x0 0x2c>;
+ 		#sound-dai-cells = <0>;
+ 		sound-name-prefix = "TODDR_A";
+@@ -1686,8 +1696,7 @@
+ 	};
+ 
+ 	toddr_b: audio-controller@330140 {
+-		compatible = "amlogic,sm1-toddr",
+-				 "amlogic,axg-toddr";
++		compatible = "amlogic,t7-toddr";
+ 		reg = <0x0 0x330140 0x0 0x2c>;
+ 		#sound-dai-cells = <0>;
+ 		sound-name-prefix = "TODDR_B";
+@@ -1700,8 +1709,7 @@
+ 	};
+ 
+ 	toddr_c: audio-controller@330180 {
+-		compatible = "amlogic,sm1-toddr",
+-				 "amlogic,axg-toddr";
++		compatible = "amlogic,t7-toddr";
+ 		reg = <0x0 0x330180 0x0 0x2c>;
+ 		#sound-dai-cells = <0>;
+ 		sound-name-prefix = "TODDR_C";
+@@ -1763,7 +1771,7 @@
+ 	};
+ 
+ 	tdmin_a: audio-controller@330300 {
+-		compatible = "amlogic,sm1-tdmin";
++		compatible = "amlogic,t7-tdmin";
+ 		reg = <0x0 0x330300 0x0 0x40>;
+ 		sound-name-prefix = "TDMIN_A";
+ 		resets = <&clkc_audio AUD_RESET_TDMIN_A>;
+@@ -1777,7 +1785,7 @@
+ 	};
+ 
+ 	tdmin_b: audio-controller@330340 {
+-		compatible = "amlogic,sm1-tdmin";
++		compatible = "amlogic,t7-tdmin";
+ 		reg = <0x0 0x330340 0x0 0x40>;
+ 		sound-name-prefix = "TDMIN_B";
+ 		resets = <&clkc_audio AUD_RESET_TDMIN_B>;
+@@ -1791,7 +1799,7 @@
+ 	};
+ 
+ 	tdmin_c: audio-controller@330380 {
+-		compatible = "amlogic,sm1-tdmin";
++		compatible = "amlogic,t7-tdmin";
+ 		reg = <0x0 0x330380 0x0 0x40>;
+ 		sound-name-prefix = "TDMIN_C";
+ 		resets = <&clkc_audio AUD_RESET_TDMIN_C>;
+@@ -1805,7 +1813,7 @@
+ 	};
+ 
+ 	tdmin_lb: audio-controller@3303c0 {
+-		compatible = "amlogic,sm1-tdmin";
++		compatible = "amlogic,t7-tdmin";
+ 		reg = <0x0 0x3303c0 0x0 0x40>;
+ 		sound-name-prefix = "TDMIN_LB";
+ 		resets = <&clkc_audio AUD_RESET_TDMIN_LB>;
+@@ -1897,6 +1905,15 @@
+ 		resets = <&clkc_audio AUD_RESET_SPDIFOUT_B>;
+ 	};
+ 
++	toacodec: audio-controller@330740 {
++		compatible = "amlogic,t7-toacodec";
++		reg = <0x0 0x330740 0x0 0x4>;
++		#sound-dai-cells = <1>;
++		sound-name-prefix = "TOACODEC";
++		resets = <&clkc_audio AUD_RESET_TOACODEC>;
++		status = "disabled";
++	};
++
+ 	tohdmitx: audio-controller@330744 {
+ 		compatible = "amlogic,t7-tohdmitx", "amlogic,s4-tohdmitx",
+ 			     "amlogic,g12a-tohdmitx";
+@@ -1907,8 +1924,7 @@
+ 	};
+ 
+ 	toddr_d: audio-controller@330840 {
+-		compatible = "amlogic,sm1-toddr",
+-				 "amlogic,axg-toddr";
++		compatible = "amlogic,t7-toddr";
+ 		reg = <0x0 0x330840 0x0 0x2c>;
+ 		#sound-dai-cells = <0>;
+ 		sound-name-prefix = "TODDR_D";

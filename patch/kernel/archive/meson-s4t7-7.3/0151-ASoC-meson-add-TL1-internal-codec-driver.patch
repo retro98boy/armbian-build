@@ -1,0 +1,324 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] ASoC: meson: add TL1 internal codec driver
+
+Add playback and capture support for the internal codec on Amlogic T7.
+Use the register layout and initialization sequence from the Amlogic BSP.
+Support differential mono output through amlogic,lineout-differential.
+
+
+---
+diff --git a/sound/soc/meson/Kconfig b/sound/soc/meson/Kconfig
+index d9a7309..9706f27 100644
+--- a/sound/soc/meson/Kconfig
++++ b/sound/soc/meson/Kconfig
+@@ -129,6 +129,15 @@ config SND_MESON_G12A_TOHDMITX
+ 	  Select Y or M to add support for HDMI audio on the g12a SoC
+ 	  family
+ 
++config SND_SOC_MESON_TL1
++	tristate "Amlogic TL1 codec"
++	select REGMAP_MMIO
++	help
++	  Enable the internal TL1-family audio codec on Amlogic T7.
++	  This supports playback through the DAC and capture through
++	  the ADC. If built as a module, the module name is
++	  snd-soc-meson-tl1.
++
+ config SND_SOC_MESON_T9015
+ 	tristate "Amlogic T9015 DAC"
+ 	select REGMAP_MMIO
+diff --git a/sound/soc/meson/Makefile b/sound/soc/meson/Makefile
+index f9ec0eb..796557a 100644
+--- a/sound/soc/meson/Makefile
++++ b/sound/soc/meson/Makefile
+@@ -27,6 +27,7 @@ snd-soc-meson-gx-sound-card-y := gx-card.o
+ snd-soc-meson-g12a-toacodec-y := g12a-toacodec.o
+ snd-soc-meson-g12a-tohdmitx-y := g12a-tohdmitx.o
+ snd-soc-meson-t9015-y := t9015.o
++snd-soc-meson-tl1-y := tl1.o
+ 
+ obj-$(CONFIG_SND_MESON_AIU) += snd-soc-meson-aiu.o
+ obj-$(CONFIG_SND_MESON_AXG_FIFO) += snd-soc-meson-axg-fifo.o
+@@ -46,3 +47,4 @@ obj-$(CONFIG_SND_MESON_GX_SOUND_CARD) += snd-soc-meson-gx-sound-card.o
+ obj-$(CONFIG_SND_MESON_G12A_TOACODEC) += snd-soc-meson-g12a-toacodec.o
+ obj-$(CONFIG_SND_MESON_G12A_TOHDMITX) += snd-soc-meson-g12a-tohdmitx.o
+ obj-$(CONFIG_SND_SOC_MESON_T9015) += snd-soc-meson-t9015.o
++obj-$(CONFIG_SND_SOC_MESON_TL1) += snd-soc-meson-tl1.o
+diff --git a/sound/soc/meson/tl1.c b/sound/soc/meson/tl1.c
+new file mode 100644
+index 0000000..ecc57c5
+--- /dev/null
++++ b/sound/soc/meson/tl1.c
+@@ -0,0 +1,271 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* Amlogic TL1-family codec for T7, based on the vendor TL1 driver. */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/property.h>
++#include <linux/regmap.h>
++#include <linux/reset.h>
++#include <sound/soc.h>
++#include <sound/tlv.h>
++
++#define BLOCK_EN		0x00
++#define  LO1R_EN		2
++#define  LO1L_EN		3
++#define  ADCR_EN		6
++#define  ADCL_EN		7
++#define  PGAR_IN_EN		10
++#define  PGAL_IN_EN		11
++#define  I2S_MODE		BIT(30)
++#define VOL_CTRL0		0x04
++#define  PGAR_IN_GAIN		0
++#define  PGAR_IN_SEL		5
++#define  PGAL_IN_GAIN		8
++#define  PGAL_IN_SEL		13
++#define  ADCR_VC		16
++#define  ADCL_VC		24
++#define VOL_CTRL1		0x08
++#define  DAC_SOFT_MUTE		15
++#define  DACR_VC		16
++#define  DACL_VC		24
++#define LINEOUT_CFG		0x0c
++#define  LINEOUT_DIFF_MONO	0x00002400
++#define POWER_CFG		0x10
++#define DAC_CFG			0x14
++#define  DACR_EN		0
++#define  DACL_EN		1
++#define DAC2_CFG		0x18
++#define DAC2_GAIN_CFG		0x1c
++#define ACODEC_CTRL8		0x20
++
++static const DECLARE_TLV_DB_SCALE(pga_vol_tlv, -1200, 250, 1);
++static const DECLARE_TLV_DB_MINMAX_MUTE(adc_vol_tlv, -2963, 1800);
++static const DECLARE_TLV_DB_MINMAX_MUTE(dac_vol_tlv, -9525, 0);
++
++static const struct snd_kcontrol_new tl1_snd_controls[] = {
++	SOC_SINGLE("Playback Switch", VOL_CTRL1, DAC_SOFT_MUTE, 1, 1),
++	SOC_DOUBLE_TLV("Playback Volume", VOL_CTRL1, DACL_VC, DACR_VC,
++		       255, 0, dac_vol_tlv),
++	SOC_DOUBLE_TLV("Capture Volume", VOL_CTRL0, ADCL_VC, ADCR_VC,
++		       127, 0, adc_vol_tlv),
++	SOC_DOUBLE_TLV("PGA Capture Volume", VOL_CTRL0, PGAL_IN_GAIN, PGAR_IN_GAIN,
++		       31, 0, pga_vol_tlv),
++};
++
++static const char * const left_input_txt[] = { "None", "AIL1", "AIL2", "AIL3" };
++static SOC_ENUM_SINGLE_DECL(left_input_enum, VOL_CTRL0, PGAL_IN_SEL,
++			    left_input_txt);
++
++static const char * const right_input_txt[] = { "None", "AIR1", "AIR2", "AIR3" };
++static SOC_ENUM_SINGLE_DECL(right_input_enum, VOL_CTRL0, PGAR_IN_SEL,
++			    right_input_txt);
++
++static const struct snd_kcontrol_new tl1_left_input_mux =
++	SOC_DAPM_ENUM("Left Input Source", left_input_enum);
++static const struct snd_kcontrol_new tl1_right_input_mux =
++	SOC_DAPM_ENUM("Right Input Source", right_input_enum);
++
++static const struct snd_soc_dapm_widget tl1_dapm_widgets[] = {
++	SND_SOC_DAPM_INPUT("AIL1"),
++	SND_SOC_DAPM_INPUT("AIL2"),
++	SND_SOC_DAPM_INPUT("AIL3"),
++	SND_SOC_DAPM_INPUT("AIR1"),
++	SND_SOC_DAPM_INPUT("AIR2"),
++	SND_SOC_DAPM_INPUT("AIR3"),
++	SND_SOC_DAPM_MUX("Left Input Sel", SND_SOC_NOPM, 0, 0, &tl1_left_input_mux),
++	SND_SOC_DAPM_MUX("Right Input Sel", SND_SOC_NOPM, 0, 0, &tl1_right_input_mux),
++	SND_SOC_DAPM_PGA("Left PGA", BLOCK_EN, PGAL_IN_EN, 0, NULL, 0),
++	SND_SOC_DAPM_PGA("Right PGA", BLOCK_EN, PGAR_IN_EN, 0, NULL, 0),
++	SND_SOC_DAPM_ADC("Left ADC", "Capture", BLOCK_EN, ADCL_EN, 0),
++	SND_SOC_DAPM_ADC("Right ADC", "Capture", BLOCK_EN, ADCR_EN, 0),
++	SND_SOC_DAPM_DAC("Left DAC", "Playback", DAC_CFG, DACL_EN, 0),
++	SND_SOC_DAPM_DAC("Right DAC", "Playback", DAC_CFG, DACR_EN, 0),
++	SND_SOC_DAPM_OUT_DRV("Left Driver", BLOCK_EN, LO1L_EN, 0, NULL, 0),
++	SND_SOC_DAPM_OUT_DRV("Right Driver", BLOCK_EN, LO1R_EN, 0, NULL, 0),
++	SND_SOC_DAPM_OUTPUT("LO1L"),
++	SND_SOC_DAPM_OUTPUT("LO1R"),
++};
++
++static const struct snd_soc_dapm_route tl1_dapm_routes[] = {
++	{ "Left Input Sel", "AIL1", "AIL1" },
++	{ "Left Input Sel", "AIL2", "AIL2" },
++	{ "Left Input Sel", "AIL3", "AIL3" },
++	{ "Right Input Sel", "AIR1", "AIR1" },
++	{ "Right Input Sel", "AIR2", "AIR2" },
++	{ "Right Input Sel", "AIR3", "AIR3" },
++	{ "Left PGA", NULL, "Left Input Sel" },
++	{ "Right PGA", NULL, "Right Input Sel" },
++	{ "Left ADC", NULL, "Left PGA" },
++	{ "Right ADC", NULL, "Right PGA" },
++	{ "Left Driver", NULL, "Left DAC" },
++	{ "LO1L", NULL, "Left Driver" },
++	{ "LO1R", NULL, "Right Driver" },
++};
++
++static const struct snd_soc_dapm_route tl1_stereo_route = {
++	"Right Driver", NULL, "Right DAC",
++};
++
++static const struct snd_soc_dapm_route tl1_differential_route = {
++	"Right Driver", NULL, "Left DAC",
++};
++
++static int tl1_component_probe(struct snd_soc_component *component)
++{
++	const struct snd_soc_dapm_route *route = &tl1_stereo_route;
++	int ret;
++
++	if (device_property_read_bool(component->dev, "amlogic,lineout-differential")) {
++		/* Drive LO1R with the inverted left DAC signal. */
++		ret = snd_soc_component_write(component, LINEOUT_CFG, LINEOUT_DIFF_MONO);
++		if (ret)
++			return ret;
++
++		route = &tl1_differential_route;
++	}
++
++	return snd_soc_dapm_add_routes(snd_soc_component_to_dapm(component), route, 1);
++}
++
++static int tl1_dai_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
++{
++	unsigned int val;
++	int ret;
++
++	switch (fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) {
++	case SND_SOC_DAIFMT_CBC_CFC:
++		val = 0;
++		break;
++	case SND_SOC_DAIFMT_CBP_CFP:
++		val = I2S_MODE;
++		break;
++	default:
++		return -EINVAL;
++	}
++	if ((fmt & SND_SOC_DAIFMT_FORMAT_MASK) != SND_SOC_DAIFMT_I2S)
++		return -EINVAL;
++	ret = snd_soc_component_update_bits(dai->component, BLOCK_EN,
++					    I2S_MODE, val);
++	return ret < 0 ? ret : 0;
++}
++
++static const struct snd_soc_dai_ops tl1_dai_ops = {
++	.set_fmt = tl1_dai_set_fmt,
++};
++
++#define TL1_FORMATS (SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE | \
++			   SNDRV_PCM_FMTBIT_S32_LE)
++static struct snd_soc_dai_driver tl1_dai = {
++	.name = "tl1-hifi",
++	.playback = {
++		.stream_name = "Playback",
++		.channels_min = 2,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_8000_96000,
++		.formats = TL1_FORMATS,
++	},
++	.capture = {
++		.stream_name = "Capture",
++		.channels_min = 2,
++		.channels_max = 2,
++		.rates = SNDRV_PCM_RATE_8000_96000,
++		.formats = TL1_FORMATS,
++	},
++	.ops = &tl1_dai_ops,
++	.symmetric_rate = 1,
++};
++
++static const struct snd_soc_component_driver tl1_codec_driver = {
++	.probe = tl1_component_probe,
++	.controls = tl1_snd_controls,
++	.num_controls = ARRAY_SIZE(tl1_snd_controls),
++	.dapm_widgets = tl1_dapm_widgets,
++	.num_dapm_widgets = ARRAY_SIZE(tl1_dapm_widgets),
++	.dapm_routes = tl1_dapm_routes,
++	.num_dapm_routes = ARRAY_SIZE(tl1_dapm_routes),
++	.endianness = 1,
++};
++
++static const struct regmap_config tl1_regmap_config = {
++	.reg_bits = 32,
++	.val_bits = 32,
++	.reg_stride = 4,
++	.max_register = ACODEC_CTRL8,
++};
++
++static const struct reg_sequence tl1_init_regs[] = {
++	{ BLOCK_EN, 0x0000b000 },
++	{ BLOCK_EN, 0x3430b000 },
++	{ VOL_CTRL0, 0x50503030 },
++	{ VOL_CTRL1, 0xfbfb7400 },
++	{ LINEOUT_CFG, 0x00002222 },
++	{ POWER_CFG, 0x00010000 },
++	{ DAC_CFG, 0xfbfb0000 },
++	{ DAC2_CFG, 0 },
++	{ DAC2_GAIN_CFG, 0 },
++	{ ACODEC_CTRL8, 3 },
++};
++
++static int tl1_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct reset_control *reset;
++	struct regmap *regmap;
++	struct clk *pclk;
++	void __iomem *regs;
++	int ret, i;
++
++	pclk = devm_clk_get_enabled(dev, "pclk");
++	if (IS_ERR(pclk))
++		return dev_err_probe(dev, PTR_ERR(pclk), "failed to enable clock\n");
++	reset = devm_reset_control_get_exclusive(dev, NULL);
++	if (IS_ERR(reset))
++		return dev_err_probe(dev, PTR_ERR(reset), "failed to get reset\n");
++	regs = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(regs))
++		return PTR_ERR(regs);
++	regmap = devm_regmap_init_mmio(dev, regs, &tl1_regmap_config);
++	if (IS_ERR(regmap))
++		return PTR_ERR(regmap);
++
++	/* The second reset prevents a left/right output phase difference. */
++	for (i = 0; i < 2; i++) {
++		ret = reset_control_reset(reset);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to reset codec\n");
++
++		usleep_range(950, 1000);
++		ret = regmap_write(regmap, BLOCK_EN, 0x0000f000);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to start codec\n");
++
++		msleep(200);
++		ret = regmap_multi_reg_write(regmap, tl1_init_regs,
++					     ARRAY_SIZE(tl1_init_regs));
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to initialize codec\n");
++	}
++
++	return devm_snd_soc_register_component(dev, &tl1_codec_driver,
++					       &tl1_dai, 1);
++}
++
++static const struct of_device_id tl1_ids[] = {
++	{ .compatible = "amlogic,t7-acodec" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, tl1_ids);
++
++static struct platform_driver tl1_driver = {
++	.probe = tl1_probe,
++	.driver = {
++		.name = "tl1-codec",
++		.of_match_table = tl1_ids,
++	},
++};
++module_platform_driver(tl1_driver);
++
++MODULE_DESCRIPTION("ASoC Amlogic TL1 codec driver");
++MODULE_LICENSE("Dual MIT/GPL");

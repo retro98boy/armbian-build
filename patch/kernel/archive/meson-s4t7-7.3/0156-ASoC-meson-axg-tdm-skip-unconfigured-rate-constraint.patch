@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Subject: [PATCH] ASoC: meson: axg-tdm: skip unconfigured rate constraints
+
+Apply the rate constraint after an active DAI configures its clocks.
+
+---
+diff --git a/sound/soc/meson/axg-tdm-interface.c b/sound/soc/meson/axg-tdm-interface.c
+index d5287d7..4767832 100644
+--- a/sound/soc/meson/axg-tdm-interface.c
++++ b/sound/soc/meson/axg-tdm-interface.c
+@@ -149,6 +149,8 @@ static int axg_tdm_iface_startup(struct snd_pcm_substream *substream,
+ 	struct axg_tdm_iface *iface = snd_soc_dai_get_drvdata(dai);
+ 	struct axg_tdm_stream *ts =
+ 		snd_soc_dai_get_dma_data(dai, substream);
++	struct snd_soc_dai *active_dai;
++	unsigned int rate = 0;
+ 	int ret;
+ 
+ 	if (!axg_tdm_slots_total(ts->mask)) {
+@@ -156,12 +158,17 @@ static int axg_tdm_iface_startup(struct snd_pcm_substream *substream,
+ 		return -EINVAL;
+ 	}
+ 
+-	if (snd_soc_component_active(dai->component)) {
+-		/* Apply component wide rate symmetry */
+-		ret = snd_pcm_hw_constraint_single(substream->runtime,
+-						   SNDRV_PCM_HW_PARAM_RATE,
+-						   iface->rate);
++	/* An open stream may not yet have configured the shared clocks. */
++	for_each_component_dais(dai->component, active_dai) {
++		if (snd_soc_dai_active(active_dai) && active_dai->symmetric_rate) {
++			rate = active_dai->symmetric_rate;
++			break;
++		}
++	}
+ 
++	if (rate) {
++		ret = snd_pcm_hw_constraint_single(substream->runtime,
++						   SNDRV_PCM_HW_PARAM_RATE, rate);
+ 	} else {
+ 		/* Limit rate according to the slot number and width */
+ 		unsigned int max_rate =
+@@ -188,9 +195,6 @@ static int axg_tdm_iface_set_stream(struct snd_pcm_substream *substream,
+ 	unsigned int channels = params_channels(params);
+ 	unsigned int width = params_width(params);
+ 
+-	/* Save rate and sample_bits for component symmetry */
+-	iface->rate = params_rate(params);
+-
+ 	/* Make sure this interface can cope with the stream */
+ 	if (axg_tdm_slots_total(ts->mask) < channels) {
+ 		dev_err(dai->dev, "not enough slots for channels\n");
+diff --git a/sound/soc/meson/axg-tdm.h b/sound/soc/meson/axg-tdm.h
+index acfcd48..3eb6346 100644
+--- a/sound/soc/meson/axg-tdm.h
++++ b/sound/soc/meson/axg-tdm.h
+@@ -31,9 +31,6 @@ struct axg_tdm_iface {
+ 	unsigned int fmt;
+ 	unsigned int slots;
+ 	unsigned int slot_width;
+-
+-	/* For component wide symmetry */
+-	int rate;
+ };
+ 
+ static inline bool axg_tdm_lrclk_invert(unsigned int fmt)
