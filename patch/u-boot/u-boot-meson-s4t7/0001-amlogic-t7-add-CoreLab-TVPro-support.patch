@@ -28,8 +28,8 @@ Change-Id: Ia796c039d8e9f5f57de04d28568829e4df1b47b7
  board/khadas/tvpro/firmware/timing.c          | 1143 +++++++++++++++++
  board/khadas/tvpro/fw_arb.cfg                 |   16 +
  board/khadas/tvpro/lcd.c                      |  642 +++++++++
- board/khadas/tvpro/tvpro.c                    |  587 +++++++++
- 20 files changed, 4346 insertions(+)
+ board/khadas/tvpro/tvpro.c                    |  593 +++++++++
+ 20 files changed, 4352 insertions(+)
  create mode 100644 arch/arm/dts/tvpro.dts
  create mode 100644 bl30/src_ao/demos/amlogic/n200/t7/tvpro/FreeRTOSConfig.h
  create mode 100644 bl30/src_ao/demos/amlogic/n200/t7/tvpro/Makefile
@@ -246,8 +246,8 @@ index 00000000000..19e999909e8
 +&usb3_phy_v2 {
 +	status = "okay";
 +	portnum = <0>;
-+	gpio-vbus-power = "GPIOH_4";
-+	gpios = <&gpio GPIOH_4 GPIO_ACTIVE_HIGH>;
++	/* gpio-vbus-power = "GPIOH_4"; */
++	/* gpios = <&gpio GPIOH_4 GPIO_ACTIVE_HIGH>; */
 +};
 +
 +&usb2_phy2_v2 {
@@ -3950,7 +3950,7 @@ new file mode 100644
 index 00000000000..7285ff0ad6b
 --- /dev/null
 +++ b/board/khadas/tvpro/tvpro.c
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,593 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2022 Wesion, Inc. All rights reserved.
@@ -4165,6 +4165,12 @@ index 00000000000..7285ff0ad6b
 +	active_clk();
 +#endif
 +	pinctrl_devices_active(PIN_CONTROLLER_NUM);
++
++	/*
++	 * Enable USB host power here instead of via the USB PHY DT node.
++	 * This gives devices more time to initialize before enumeration.
++	 */
++	run_command("gpio set GPIOH_4", 0);
 +
 +	set_update_key_pull_up();
 +
