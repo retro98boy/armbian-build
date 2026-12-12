@@ -512,8 +512,7 @@
 &mdio1 {
 	jl2101: ethernet-phy@1 {
 		clocks = <&cru REFCLKO25M_ETH1_OUT>;
-		compatible = "ethernet-phy-ieee802.3-c22";
-		/* compatible = "ethernet-phy-id937c.4032"; */
+		compatible = "ethernet-phy-id937c.4032", "ethernet-phy-ieee802.3-c22";
 		jl2xxx,led-enable = <(JL2XXX_LED_STATIC_OP_EN | JL1XXX_LED_MODE_EN)>;
 		jl2xxx,led-mode = <(JL2XXX_LED0_LINK10 | \
 				JL2XXX_LED0_LINK100  | \
