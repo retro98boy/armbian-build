@@ -1,6 +1,6 @@
 diff --git a/arch/arm/dts/rk3588s-elo-backpack5-u-boot.dtsi b/arch/arm/dts/rk3588s-elo-backpack5-u-boot.dtsi
 new file mode 100644
-index 00000000..1dc574c2
+index 00000000000..1dc574c2f21
 --- /dev/null
 +++ b/arch/arm/dts/rk3588s-elo-backpack5-u-boot.dtsi
 @@ -0,0 +1,11 @@
@@ -16,10 +16,10 @@ index 00000000..1dc574c2
 +	mmc-hs200-1_8v;
 +};
 diff --git a/arch/arm/mach-rockchip/rk3588/Kconfig b/arch/arm/mach-rockchip/rk3588/Kconfig
-index 60c16d2f..b9ab1197 100644
+index 841ae490e85..8dcefbba57d 100644
 --- a/arch/arm/mach-rockchip/rk3588/Kconfig
 +++ b/arch/arm/mach-rockchip/rk3588/Kconfig
-@@ -328,6 +328,11 @@ config TARGET_SIGE7_RK3588
+@@ -335,6 +335,11 @@ config TARGET_SIGE7_RK3588
  	  USB PD over USB Type-C
  	  Size: 92mm x 62mm
  
@@ -31,17 +31,17 @@ index 60c16d2f..b9ab1197 100644
  config TARGET_QUARTZPRO64_RK3588
  	bool "Pine64 QuartzPro64 RK3588 board"
  	help
-@@ -418,6 +423,7 @@ config SYS_SOC
+@@ -425,6 +430,7 @@ config SYS_SOC
  	default "rk3588"
  
  source "board/armsom/sige7-rk3588/Kconfig"
 +source "board/rockchip/elo-backpack5-rk3588s/Kconfig"
  source "board/coolpi/genbook_cm5_rk3588/Kconfig"
  source "board/edgeble/neural-compute-module-6/Kconfig"
- source "board/friendlyelec/cm3588-nas-rk3588/Kconfig"
+ source "board/firefly/roc-pc-rk3588s/Kconfig"
 diff --git a/board/rockchip/elo-backpack5-rk3588s/Kconfig b/board/rockchip/elo-backpack5-rk3588s/Kconfig
 new file mode 100644
-index 00000000..2ad44f87
+index 00000000000..2ad44f876f3
 --- /dev/null
 +++ b/board/rockchip/elo-backpack5-rk3588s/Kconfig
 @@ -0,0 +1,12 @@
@@ -59,7 +59,7 @@ index 00000000..2ad44f87
 +endif
 diff --git a/board/rockchip/elo-backpack5-rk3588s/MAINTAINERS b/board/rockchip/elo-backpack5-rk3588s/MAINTAINERS
 new file mode 100644
-index 00000000..5370aa80
+index 00000000000..5370aa80b67
 --- /dev/null
 +++ b/board/rockchip/elo-backpack5-rk3588s/MAINTAINERS
 @@ -0,0 +1,7 @@
@@ -72,7 +72,7 @@ index 00000000..5370aa80
 +F:	include/configs/elo-backpack5-rk3588s.h
 diff --git a/configs/elo-backpack5-rk3588s_defconfig b/configs/elo-backpack5-rk3588s_defconfig
 new file mode 100644
-index 00000000..fbbae294
+index 00000000000..6cd36db261a
 --- /dev/null
 +++ b/configs/elo-backpack5-rk3588s_defconfig
 @@ -0,0 +1,84 @@
@@ -91,12 +91,12 @@ index 00000000..fbbae294
 +CONFIG_DEBUG_UART_CLOCK=24000000
 +CONFIG_PCI=y
 +CONFIG_DEBUG_UART=y
-+CONFIG_AHCI=y
 +CONFIG_FIT=y
 +CONFIG_FIT_VERBOSE=y
 +CONFIG_SPL_FIT_SIGNATURE=y
 +CONFIG_SPL_LOAD_FIT=y
 +CONFIG_LEGACY_IMAGE_FORMAT=y
++CONFIG_OF_SYSTEM_SETUP=y
 +CONFIG_DEFAULT_FDT_FILE="rockchip/rk3588s-elo-backpack5.dtb"
 +# CONFIG_DISPLAY_CPUINFO is not set
 +CONFIG_SPL_MAX_SIZE=0x40000
@@ -115,8 +115,8 @@ index 00000000..fbbae294
 +CONFIG_OF_LIVE=y
 +CONFIG_OF_SPL_REMOVE_PROPS="clock-names interrupt-parent assigned-clocks assigned-clock-rates assigned-clock-parents"
 +CONFIG_SPL_DM_SEQ_ALIAS=y
-+CONFIG_SPL_REGMAP=y
 +CONFIG_SPL_SYSCON=y
++CONFIG_AHCI=y
 +CONFIG_SCSI_AHCI=y
 +CONFIG_AHCI_PCI=y
 +CONFIG_SPL_CLK=y
@@ -130,10 +130,10 @@ index 00000000..fbbae294
 +CONFIG_MMC_SDHCI=y
 +CONFIG_MMC_SDHCI_SDMA=y
 +CONFIG_MMC_SDHCI_ROCKCHIP=y
-+CONFIG_PHY_REALTEK=y
 +CONFIG_DWC_ETH_QOS=y
 +CONFIG_DWC_ETH_QOS_ROCKCHIP=y
 +CONFIG_RTL8169=y
++CONFIG_PHY_REALTEK=y
 +CONFIG_NVME_PCI=y
 +CONFIG_PCIE_DW_ROCKCHIP=y
 +CONFIG_PHY_ROCKCHIP_INNO_USB2=y
@@ -162,10 +162,10 @@ index 00000000..fbbae294
 +CONFIG_ERRNO_STR=y
 diff --git a/dts/upstream/src/arm64/rockchip/rk3588s-elo-backpack5.dts b/dts/upstream/src/arm64/rockchip/rk3588s-elo-backpack5.dts
 new file mode 100644
-index 00000000..d998f535
+index 00000000000..7564499871b
 --- /dev/null
 +++ b/dts/upstream/src/arm64/rockchip/rk3588s-elo-backpack5.dts
-@@ -0,0 +1,1085 @@
+@@ -0,0 +1,1181 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2026 retro98boy <retro98boy@qq.com>
@@ -182,6 +182,10 @@ index 00000000..d998f535
 +#include "rk3588s.dtsi"
 +
 +#define GPIO_I2C_BASED_DDC
++
++#ifndef ELO_TYPEC_NODE
++#define ELO_TYPEC_NODE usb-typec@22
++#endif
 +
 +/ {
 +	model = "Elo Backpack5";
@@ -200,15 +204,7 @@ index 00000000..d998f535
 +	gpio-keys {
 +		compatible = "gpio-keys";
 +
-+		pwr-btn {
-+			label = "pwr-btn";
-+			linux,code = <KEY_POWER>;
-+			wakeup-source;
-+			gpios = <&gpio0 RK_PD5 GPIO_ACTIVE_LOW>;
-+			debounce-interval = <50>;
-+			pinctrl-names = "default";
-+			pinctrl-0 = <&pwr_btn_pin>;
-+		};
++		/* GPIO0_D5 is connected to the PMIC power key and goes low when pressed. */
 +
 +		home-btn {
 +			label = "pwr-btn";
@@ -245,6 +241,20 @@ index 00000000..d998f535
 +		i2c-gpio,delay-us = <5>;
 +	};
 +#endif
++
++	dp0-sound {
++		compatible = "simple-audio-card";
++		simple-audio-card,name = "dp-sound";
++		simple-audio-card,mclk-fs = <512>;
++
++		simple-audio-card,cpu {
++			sound-dai = <&spdif_tx2>;
++		};
++
++		simple-audio-card,codec {
++			sound-dai = <&dp0 1>;
++		};
++	};
 +
 +	hdmi0-con {
 +		compatible = "hdmi-connector";
@@ -341,11 +351,6 @@ index 00000000..d998f535
 +		vin-supply = <&vcc_sysin>;
 +	};
 +
-+	vbus_typec: regulator-vbus-typec {
-+		compatible = "regulator-fixed";
-+		regulator-name = "vbus_typec";
-+	};
-+
 +	vcc_1v1_nldo_s3: regulator-vcc-1v1-nldo-s3 {
 +		compatible = "regulator-fixed";
 +		regulator-name = "vcc_1v1_nldo_s3";
@@ -404,6 +409,17 @@ index 00000000..d998f535
 +
 +&cpu_l3 {
 +	cpu-supply = <&vdd_cpu_lit_s0>;
++};
++
++&dp0 {
++	#sound-dai-cells = <1>;
++	status = "okay";
++};
++
++&dp0_in {
++	dp0_in_vp2: endpoint {
++		remote-endpoint = <&vp2_out_dp0>;
++	};
 +};
 +
 +&gmac1 {
@@ -522,6 +538,37 @@ index 00000000..d998f535
 +	pinctrl-0 = <&i2c3m2_xfer>;
 +	status = "okay";
 +
++	gl9904: typec-mux@14 {
++		compatible = "genesys,gl9904";
++		reg = <0x14>;
++		enable-gpios = <&gpio3 RK_PC6 GPIO_ACTIVE_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&gl9904_en>;
++		orientation-switch;
++		mode-switch;
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			port@0 {
++				reg = <0>;
++				gl9904_con: endpoint {
++					remote-endpoint = <&usbc0_ss>;
++				};
++			};
++
++			port@1 {
++				reg = <1>;
++				gl9904_phy: endpoint {
++					remote-endpoint = <&usbdp_phy0_ss>;
++				};
++			};
++		};
++	};
++
++	/* DVT only: silergy,sq52205 at 0x40 */
++
 +	pt7c4337: rtc@68 {
 +		compatible = "dallas,ds1337";
 +		reg = <0x68>;
@@ -534,11 +581,19 @@ index 00000000..d998f535
 +		pinctrl-0 = <&rtc_int_l>;
 +	};
 +
-+	/*
-+	 * genesys,gl9904 at 0x14 (0x54?), enable pin is gpio3 RK_PC6 GPIO_ACTIVE_LOW
-+	 * silergy,sy9329 at 0x71, enable pin is gpio3 RK_PC1 GPIO_ACTIVE_HIGH, interrupt pin is gpio1 RK_PA7 IRQ_TYPE_LEVEL_LOW
-+	 * DVT extra: silergy,sq52205 at 0x40
-+	 */
++	vbus_typec: regulator@71 {
++		compatible = "silergy,sy9329";
++		reg = <0x71>;
++		enable-gpios = <&gpio3 RK_PC1 GPIO_ACTIVE_HIGH>;
++		interrupt-parent = <&gpio1>;
++		interrupts = <RK_PA7 IRQ_TYPE_LEVEL_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&sy9329_en &sy9329_int>;
++		regulator-name = "vbus_typec";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		regulator-active-discharge = <1>;
++	};
 +};
 +
 +&i2c4 {
@@ -546,15 +601,9 @@ index 00000000..d998f535
 +	pinctrl-0 = <&i2c4m3_xfer>;
 +	status = "okay";
 +
-+	/*
-+	 * EVT: silan,sc7a20 at 0x19
-+	 * DVT: mira,da213b at 0x27
-+	 */
-+
-+	accelerometer@19 {
-+		compatible = "silan,sc7a20";
-+		reg = <0x19>;
-+		status = "disabled";
++	da213b: accelerometer@27 {
++		compatible = "mira,da213b";
++		reg = <0x27>;
 +	};
 +};
 +
@@ -563,7 +612,7 @@ index 00000000..d998f535
 +	pinctrl-0 = <&i2c7m0_xfer>;
 +	status = "okay";
 +
-+	usbc0: usbc@22 {
++	usbc0: ELO_TYPEC_NODE {
 +		compatible = "fcs,fusb302";
 +		reg = <0x22>;
 +		interrupt-parent = <&gpio0>;
@@ -575,22 +624,18 @@ index 00000000..d998f535
 +		usb_con: connector {
 +			compatible = "usb-c-connector";
 +			label = "USB-C";
++			displayport = <&dp0>;
 +			data-role = "dual";
-+			power-role = "dual";
-+			try-power-role = "sink";
-+			op-sink-microwatt = <1000000>;
-+			sink-pdos = <
-+				PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
-+				PDO_FIXED(9000, 3000, PDO_FIXED_USB_COMM)
-+				PDO_FIXED(12300, 3000, PDO_FIXED_USB_COMM)
-+				PDO_FIXED(20000, 3000, PDO_FIXED_USB_COMM)
-+			>;
-+			source-pdos = <
-+				PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
-+				PDO_FIXED(9000, 3000, PDO_FIXED_USB_COMM)
-+				PDO_FIXED(12300, 1800, PDO_FIXED_USB_COMM)
-+				PDO_FIXED(20000, 1350, PDO_FIXED_USB_COMM)
-+			>;
++			power-role = "source";
++			source-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)>;
++
++			altmodes {
++				displayport {
++					svid = /bits/ 16 <0xff01>;
++					/* DisplayPort source, pin assignments C and D. */
++					vdo = <0x00000c46>;
++				};
++			};
 +
 +			ports {
 +				#address-cells = <1>;
@@ -598,25 +643,22 @@ index 00000000..d998f535
 +
 +				port@0 {
 +					reg = <0>;
-+
-+					usbc0_orien_sw: endpoint {
-+						remote-endpoint = <&usbdp_phy0_orientation_switch>;
-+					};
-+				};
-+
-+				port@1 {
-+					reg = <1>;
-+
 +					usbc0_role_sw: endpoint {
 +						remote-endpoint = <&dwc3_0_role_switch>;
 +					};
 +				};
 +
++				port@1 {
++					reg = <1>;
++					usbc0_ss: endpoint {
++						remote-endpoint = <&gl9904_con>;
++					};
++				};
++
 +				port@2 {
 +					reg = <2>;
-+
-+					dp_altmode_mux: endpoint {
-+						remote-endpoint = <&usbdp_phy0_dp_altmode_mux>;
++					usbc0_sbu: endpoint {
++						remote-endpoint = <&usbdp_phy0_sbu>;
 +					};
 +				};
 +			};
@@ -631,8 +673,7 @@ index 00000000..d998f535
 +&mdio1 {
 +	jl2101: ethernet-phy@1 {
 +		clocks = <&cru REFCLKO25M_ETH1_OUT>;
-+		compatible = "ethernet-phy-ieee802.3-c22";
-+		/* compatible = "ethernet-phy-id937c.4032"; */
++		compatible = "ethernet-phy-id937c.4032", "ethernet-phy-ieee802.3-c22";
 +		reg = <1>;
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&gmac1_rstn>;
@@ -671,6 +712,10 @@ index 00000000..d998f535
 +	domain-supply = <&vdd_gpu_s0>;
 +};
 +
++&pd_npu {
++	domain-supply = <&vdd_npu_s0>;
++};
++
 +&pinctrl {
 +#ifdef GPIO_I2C_BASED_DDC
 +	display {
@@ -691,10 +736,6 @@ index 00000000..d998f535
 +	};
 +
 +	keys {
-+		pwr_btn_pin: pwr-btn-pin {
-+			rockchip,pins = <0 RK_PD5 RK_FUNC_GPIO &pcfg_pull_up>;
-+		};
-+
 +		home_btn_pin: home-btn-pin {
 +			rockchip,pins = <0 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
 +		};
@@ -725,6 +766,20 @@ index 00000000..d998f535
 +	sdcard {
 +		sd_s0_pwr_en: sd-s0-pwr-en {
 +			rockchip,pins = <1 RK_PB1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	typec {
++		gl9904_en: gl9904-en {
++			rockchip,pins = <3 RK_PC6 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		sy9329_en: sy9329-en {
++			rockchip,pins = <3 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++
++		sy9329_int: sy9329-int {
++			rockchip,pins = <1 RK_PA7 RK_FUNC_GPIO &pcfg_pull_up>;
 +		};
 +	};
 +
@@ -767,6 +822,36 @@ index 00000000..d998f535
 +			rockchip,pins = <0 RK_PC5 RK_FUNC_GPIO &pcfg_pull_down>;
 +		};
 +	};
++};
++
++&rknn_core_0 {
++	npu-supply = <&vdd_npu_s0>;
++	sram-supply = <&vdd_npu_s0>;
++	status = "okay";
++};
++
++&rknn_core_1 {
++	npu-supply = <&vdd_npu_s0>;
++	sram-supply = <&vdd_npu_s0>;
++	status = "okay";
++};
++
++&rknn_core_2 {
++	npu-supply = <&vdd_npu_s0>;
++	sram-supply = <&vdd_npu_s0>;
++	status = "okay";
++};
++
++&rknn_mmu_0 {
++	status = "okay";
++};
++
++&rknn_mmu_1 {
++	status = "okay";
++};
++
++&rknn_mmu_2 {
++	status = "okay";
 +};
 +
 +&saradc {
@@ -1214,6 +1299,10 @@ index 00000000..d998f535
 +	status = "okay";
 +};
 +
++&spdif_tx2 {
++	status = "okay";
++};
++
 +&usbdp_phy0 {
 +	orientation-switch;
 +	mode-switch;
@@ -1225,14 +1314,14 @@ index 00000000..d998f535
 +		#address-cells = <1>;
 +		#size-cells = <0>;
 +
-+		usbdp_phy0_orientation_switch: endpoint@0 {
++		usbdp_phy0_sbu: endpoint@0 {
 +			reg = <0>;
-+			remote-endpoint = <&usbc0_orien_sw>;
++			remote-endpoint = <&usbc0_sbu>;
 +		};
 +
-+		usbdp_phy0_dp_altmode_mux: endpoint@1 {
++		usbdp_phy0_ss: endpoint@1 {
 +			reg = <1>;
-+			remote-endpoint = <&dp_altmode_mux>;
++			remote-endpoint = <&gl9904_phy>;
 +		};
 +	};
 +};
@@ -1251,9 +1340,16 @@ index 00000000..d998f535
 +		remote-endpoint = <&hdmi0_in_vp0>;
 +	};
 +};
++
++&vp2 {
++	vp2_out_dp0: endpoint@a {
++		reg = <ROCKCHIP_VOP2_EP_DP0>;
++		remote-endpoint = <&dp0_in_vp2>;
++	};
++};
 diff --git a/include/configs/elo-backpack5-rk3588s.h b/include/configs/elo-backpack5-rk3588s.h
 new file mode 100644
-index 00000000..9ac664b8
+index 00000000000..9ac664b82ac
 --- /dev/null
 +++ b/include/configs/elo-backpack5-rk3588s.h
 @@ -0,0 +1,15 @@
