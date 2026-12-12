@@ -400,7 +400,7 @@
 		};
 	};
 
-	/* DVT extra: silergy,sq52205 at 0x40 */
+	/* DVT only: silergy,sq52205 at 0x40 */
 
 	pt7c4337: rtc@68 {
 		compatible = "dallas,ds1337";
@@ -434,15 +434,9 @@
 	pinctrl-0 = <&i2c4m3_xfer>;
 	status = "okay";
 
-	/*
-	 * EVT: silan,sc7a20 at 0x19
-	 * DVT: mira,da213b at 0x27
-	 */
-
-	accelerometer@19 {
-		compatible = "silan,sc7a20";
-		reg = <0x19>;
-		status = "disabled";
+	da213b: accelerometer@27 {
+		compatible = "mira,da213b";
+		reg = <0x27>;
 	};
 };
 

@@ -4,12 +4,26 @@
  */
 
 /dts-v1/;
+/plugin/;
 
-#define ELO_TYPEC_NODE usb-typec@4e
-#include "rk3588s-elo-backpack5.dts"
-
-/ {
+&{/} {
 	model = "Elo Backpack5 EVT";
+};
+
+&gmac1 {
+	phy-mode = "rgmii";
+	rx_delay = <0x40>;
+};
+
+&da213b {
+	status = "disabled";
+};
+
+&i2c4 {
+	accelerometer@19 {
+		compatible = "silan,sc7a20";
+		reg = <0x19>;
+	};
 };
 
 &usbc0 {
