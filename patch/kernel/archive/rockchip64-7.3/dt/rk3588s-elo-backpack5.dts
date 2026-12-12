@@ -37,15 +37,7 @@
 	gpio-keys {
 		compatible = "gpio-keys";
 
-		pwr-btn {
-			label = "pwr-btn";
-			linux,code = <KEY_POWER>;
-			wakeup-source;
-			gpios = <&gpio0 RK_PD5 GPIO_ACTIVE_LOW>;
-			debounce-interval = <50>;
-			pinctrl-names = "default";
-			pinctrl-0 = <&pwr_btn_pin>;
-		};
+		/* GPIO0_D5 is connected to the PMIC power key and goes low when pressed. */
 
 		home-btn {
 			label = "pwr-btn";
@@ -598,10 +590,6 @@
 	};
 
 	keys {
-		pwr_btn_pin: pwr-btn-pin {
-			rockchip,pins = <0 RK_PD5 RK_FUNC_GPIO &pcfg_pull_up>;
-		};
-
 		home_btn_pin: home-btn-pin {
 			rockchip,pins = <0 RK_PD3 RK_FUNC_GPIO &pcfg_pull_up>;
 		};
