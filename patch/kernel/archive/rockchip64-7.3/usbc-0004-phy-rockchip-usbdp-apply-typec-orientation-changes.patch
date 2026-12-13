@@ -8,13 +8,14 @@ Link: https://lore.kernel.org/all/20260915-rockchip-usbdp-cleanup-part2-v15-3-8d
 
 Signed-off-by: retro98boy <retro98boy@qq.com>
 ---
- drivers/phy/rockchip/phy-rockchip-usbdp.c |   51 ++++++++++++++++------------
- 1 file changed, 28 insertions(+), 23 deletions(-)
+ drivers/phy/rockchip/phy-rockchip-usbdp.c | 45 ++++++++++++++++---------------
+ 1 file changed, 23 insertions(+), 22 deletions(-)
 
 diff --git a/drivers/phy/rockchip/phy-rockchip-usbdp.c b/drivers/phy/rockchip/phy-rockchip-usbdp.c
+index 82ddb70..05fadf8 100644
 --- a/drivers/phy/rockchip/phy-rockchip-usbdp.c
 +++ b/drivers/phy/rockchip/phy-rockchip-usbdp.c
-@@ -627,10 +627,14 @@ static void rk_udphy_set_typec_default_mapping(struct rk_udphy *udphy)
+@@ -644,11 +644,14 @@ static void rk_udphy_set_typec_default_mapping(struct rk_udphy *udphy)
  	udphy->dp_lanes = 2;
  }
  
@@ -24,20 +25,14 @@ diff --git a/drivers/phy/rockchip/phy-rockchip-usbdp.c b/drivers/phy/rockchip/ph
  				 enum typec_orientation orien)
  {
  	struct rk_udphy *udphy = typec_switch_get_drvdata(sw);
-+	bool flipped = orien == TYPEC_ORIENTATION_REVERSE;
+ 	bool flipped = orien == TYPEC_ORIENTATION_REVERSE;
 +	int ret = 0;
  
  	mutex_lock(&udphy->mutex);
  
-@@ -642,13 +646,23 @@ static int rk_udphy_orien_sw_set(struct typec_switch_dev *sw,
- 		goto unlock_ret;
- 	}
+@@ -665,11 +668,18 @@ static int rk_udphy_orien_sw_set(struct typec_switch_dev *sw,
  
--	udphy->flip = orien == TYPEC_ORIENTATION_REVERSE;
-+	if (udphy->flip != flipped)
-+		udphy->phy_needs_reinit = true;
-+
-+	udphy->flip = flipped;
+ 	udphy->flip = flipped;
  	rk_udphy_set_typec_default_mapping(udphy);
 +
 +	/* DWC3 can keep the USB PHY initialized across cable detach. */
@@ -55,7 +50,7 @@ diff --git a/drivers/phy/rockchip/phy-rockchip-usbdp.c b/drivers/phy/rockchip/ph
  }
  
  static void rk_udphy_orien_switch_unregister(void *data)
-@@ -968,26 +982,26 @@ static int rk_udphy_power_on(struct rk_udphy *udphy, u8 mode)
+@@ -989,26 +999,26 @@ static int rk_udphy_power_on(struct rk_udphy *udphy, u8 mode)
  		return 0;
  	}
  
@@ -92,7 +87,7 @@ diff --git a/drivers/phy/rockchip/phy-rockchip-usbdp.c b/drivers/phy/rockchip/ph
  	}
  
  	udphy->status |= mode;
-@@ -997,12 +1011,8 @@ static int rk_udphy_power_on(struct rk_udphy *udphy, u8 mode)
+@@ -1018,12 +1028,8 @@ static int rk_udphy_power_on(struct rk_udphy *udphy, u8 mode)
  
  static void rk_udphy_power_off(struct rk_udphy *udphy, u8 mode)
  {
@@ -107,7 +102,7 @@ diff --git a/drivers/phy/rockchip/phy-rockchip-usbdp.c b/drivers/phy/rockchip/ph
  		return;
  
  	udphy->status &= ~mode;
-@@ -1274,13 +1284,8 @@ static int rk_udphy_usb3_phy_exit(struct phy *phy)
+@@ -1324,13 +1330,8 @@ static int rk_udphy_usb3_phy_exit(struct phy *phy)
  	struct rk_udphy *udphy = phy_get_drvdata(phy);
  
  	mutex_lock(&udphy->mutex);
