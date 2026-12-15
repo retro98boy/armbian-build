@@ -157,7 +157,7 @@ config/boards/odroidm1.conf		@rpardini
 config/boards/odroidm2.conf		@mlegenovic
 config/boards/odroidu2.conf		@BKPepe
 config/boards/oneplus-kebab.conf		@amazingfate
-config/boards/orangepi-cm5.wip		@ECO1AI
+config/boards/orangepi-cm5.conf		@ECO1AI
 config/boards/orangepi3-lts.conf		@pyavitz
 config/boards/orangepi4-lts.conf		@paolosabatino
 config/boards/orangepi4.csc		@paolosabatino
@@ -253,7 +253,7 @@ config/boards/youyeetoo-r1-v3.conf		@SuperKali
 config/boards/youyeetoo-yy3588.conf		@SuperKali
 config/boards/yy3568.csc		@hqnicolas
 config/boards/zeropi.csc		@igorpecovnik
-config/boards/ztl-a568.wip		@yanhy2000
+config/boards/ztl-a568.csc		@yanhy2000
 config/kernel/linux-agilex5-*.config		@dinguyen702
 config/kernel/linux-cix-p1-*.config		@HeyMeco
 config/kernel/linux-d1-*.config		@khaliforce
@@ -495,7 +495,7 @@ patch/u-boot/v2025.01/		@torte71
 patch/u-boot/v2025.04/		@adeepn
 patch/u-boot/v2025.10/		@SuperKali @efectn @igorpecovnik @mlegenovic @rpardini
 patch/u-boot/v2026.01/		@SuperKali @amazingfate @crackerjacques @efectn @leoppark94 @linhz0hz @pyavitz @retro98boy @rpardini @schwar3kat
-patch/u-boot/v2026.04/		@HackingGate @HeyMeco @JohnTheCoolingFan @SuperKali @amazingfate @crackerjacques @igorpecovnik @lch08 @paolosabatino @pyavitz @redrathnure @rpardini @sicXnull
+patch/u-boot/v2026.04/		@HeyMeco @JohnTheCoolingFan @SuperKali @amazingfate @crackerjacques @igorpecovnik @lch08 @paolosabatino @pyavitz @redrathnure @rpardini @sicXnull
 patch/u-boot/v2026.04/board_h96-tvbox-3566/		@hqnicolas
 patch/u-boot/v2026.07-imx6/		@igorpecovnik
 patch/u-boot/v2026.07-mvebu64/		@igorpecovnik
@@ -510,6 +510,6 @@ patch/u-boot/v2026.07/board_yy3568/		@hqnicolas
 patch/u-boot/v2026.10-rtd129x/		@igorpecovnik
 patch/u-boot/v2026.10-sunxi/		@igorpecovnik
 patch/u-boot/v2026.10-sunxi64/		@JohnTheCoolingFan @Novice-PG @TallGuy74 @deece @devdotnetorg @eliasbakken @igorpecovnik @juanesf @julioramos0 @juliovendramini @lagosproject @lexfrei @pyavitz @schwar3kat @sicXnull
-patch/u-boot/v2026.10/		@150balbes @BKPepe @CodeChenL @HeyMeco @JohnTheCoolingFan @MarusGradinaru @Pillar1989 @RiPetitor @SuperKali @TheSnowfield @amazingfate @efectn @gahingwoo @igorpecovnik @jomadeto @khaliforce @kunxiang1 @paolosabatino @pyavitz @rpardini @sckiyo
+patch/u-boot/v2026.10/		@150balbes @BKPepe @CodeChenL @HackingGate @HeyMeco @JohnTheCoolingFan @MarusGradinaru @Pillar1989 @RiPetitor @SuperKali @TheSnowfield @amazingfate @efectn @gahingwoo @igorpecovnik @jomadeto @khaliforce @kunxiang1 @paolosabatino @pyavitz @rpardini @sckiyo
 patch/u-boot/v2026.10/board_torder-r10d/		@JasonYANG170
 patch/u-boot/v2027.01/		@rbqvq
