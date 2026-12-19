@@ -11,7 +11,7 @@ export POWER_MANAGEMENT_FEATURES=yes
 BOARD_NAME="RG40XX V DDR3"
 BOARD_VENDOR="anbernic"
 BOARDFAMILY="sun50iw9"
-BOARD_MAINTAINER=""
+BOARD_MAINTAINER="Novice-PG"
 INTRODUCED="2026"
 BOOTCONFIG="anbernic_rg40xxv_ddr3_defconfig"
 
@@ -21,8 +21,8 @@ BOOTBRANCH_BOARD="tag:v2026.10"
 BOOTPATCHDIR="v2026.10-sunxi64"
 BOOT_LOGO="desktop"
 OVERLAY_PREFIX="sun50i-h616"
-KERNEL_TARGET="current"
-KERNEL_TEST_TARGET="current"
+KERNEL_TARGET="current,edge"
+KERNEL_TEST_TARGET="edge"
 FORCE_BOOTSCRIPT_UPDATE="yes"
 
 # The v2 panel init sequence is required; the v1 firmware leaves the
