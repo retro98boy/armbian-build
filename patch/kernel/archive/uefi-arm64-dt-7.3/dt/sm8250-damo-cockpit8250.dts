@@ -797,6 +797,7 @@
 	wifi@0 {
 		compatible = "pci17cb,1101";
 		reg = <0x10000 0x0 0x0 0x0 0x0>;
+		firmware-name = "damo-cockpit8250";
 
 		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
 		vddaon-supply = <&vreg_pmu_aon_0p59>;
@@ -1157,6 +1158,8 @@
 
 	bluetooth {
 		compatible = "qcom,qca6390-bt";
+		firmware-name = "damo-cockpit8250/htnv20.bin",
+				"damo-cockpit8250/htbtfw20.tlv";
 
 		vddrfacmn-supply = <&vreg_pmu_rfa_cmn>;
 		vddaon-supply = <&vreg_pmu_aon_0p59>;

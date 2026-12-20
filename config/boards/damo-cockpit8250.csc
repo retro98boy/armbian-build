@@ -15,7 +15,7 @@ declare -g UEFISIZE=512
 enable_extension "grub-with-dtb"
 enable_extension "grub-ufs"
 
-declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf"
+declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf bluez"
 
 # Use the full firmware, complete linux-firmware plus Armbian's (for qcom/a650_sqe.fw)
 declare -g BOARD_FIRMWARE_INSTALL="-full"

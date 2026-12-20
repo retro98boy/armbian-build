@@ -1,0 +1,245 @@
+From 862906be9d6715bb910c8189b3d0590d35068f99 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] wifi: ath11k: prefer board-specific BDFs
+
+Prefer the board-2.bin file in the firmware-name directory.
+Use shared board files only when the directory or file is absent.
+Reject invalid or unmatched board-specific data.
+Keep the shared regulatory database lookup.
+---
+ drivers/net/wireless/ath/ath11k/core.c | 91 ++++++++++++++++++++------
+ drivers/net/wireless/ath/ath11k/core.h |  2 +-
+ 2 files changed, 71 insertions(+), 22 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/core.c b/drivers/net/wireless/ath/ath11k/core.c
+index 766ae27..c2d64d8 100644
+--- a/drivers/net/wireless/ath/ath11k/core.c
++++ b/drivers/net/wireless/ath/ath11k/core.c
+@@ -1700,22 +1700,19 @@ out:
+ 
+ static int ath11k_core_fetch_board_data_api_n(struct ath11k_base *ab,
+ 					      struct ath11k_board_data *bd,
+-					      const char *boardname,
++					      const char *filepath, const char *boardname,
+ 					      int ie_id_match,
+ 					      int name_id,
+ 					      int data_id)
+ {
+ 	size_t len, magic_len;
+ 	const u8 *data;
+-	char *filename, filepath[100];
+ 	size_t ie_len;
+ 	struct ath11k_fw_ie *hdr;
+ 	int ret, ie_id;
+ 
+-	filename = ATH11K_BOARD_API2_FILE;
+-
+ 	if (!bd->fw)
+-		bd->fw = ath11k_core_firmware_request(ab, filename);
++		bd->fw = ath11k_core_firmware_request(ab, ATH11K_BOARD_API2_FILE);
+ 
+ 	if (IS_ERR(bd->fw))
+ 		return PTR_ERR(bd->fw);
+@@ -1723,9 +1720,6 @@ static int ath11k_core_fetch_board_data_api_n(struct ath11k_base *ab,
+ 	data = bd->fw->data;
+ 	len = bd->fw->size;
+ 
+-	ath11k_core_create_firmware_path(ab, filename,
+-					 filepath, sizeof(filepath));
+-
+ 	/* magic has extra null byte padded */
+ 	magic_len = strlen(ATH11K_BOARD_MAGIC) + 1;
+ 	if (len < magic_len) {
+@@ -1798,6 +1792,9 @@ out:
+ 			   "failed to fetch %s for %s from %s\n",
+ 			   ath11k_bd_ie_type_str(ie_id_match),
+ 			   boardname, filepath);
++		/* Try the next board name against the same file. */
++		if (ie_id_match == ATH11K_BD_IE_BOARD)
++			return -ENODATA;
+ 		ret = -ENODATA;
+ 		goto err;
+ 	}
+@@ -1824,15 +1821,42 @@ int ath11k_core_fetch_board_data_api_1(struct ath11k_base *ab,
+ 	return 0;
+ }
+ 
++static int ath11k_core_select_bdf(struct ath11k_base *ab, struct ath11k_board_data *bd,
++				  char *path, size_t len)
++{
++	const char *dir;
++	int ret;
++
++	if (!of_property_read_string(ab->dev->of_node, "firmware-name", &dir) && *dir) {
++		ret = snprintf(path, len, "%s/%s/%s/%s", ATH11K_FW_DIR, ab->hw_params.fw.dir,
++			       dir, ATH11K_BOARD_API2_FILE);
++		if (ret >= len)
++			return -ENAMETOOLONG;
++
++		ret = firmware_request_nowarn(&bd->fw, path, ab->dev);
++		if (!ret) {
++			ath11k_dbg(ab, ATH11K_DBG_BOOT, "using board data from %s\n", path);
++			return 0;
++		}
++		if (ret != -ENOENT) {
++			ath11k_err(ab, "cannot request %s: %d\n", path, ret);
++			return ret;
++		}
++	}
++
++	ath11k_core_create_firmware_path(ab, ATH11K_BOARD_API2_FILE, path, len);
++	return 0;
++}
++
+ #define BOARD_NAME_SIZE 200
+ int ath11k_core_fetch_bdf(struct ath11k_base *ab, struct ath11k_board_data *bd)
+ {
+ 	char *boardname = NULL, *fallback_boardname = NULL, *chip_id_boardname = NULL;
+-	char *filename, filepath[100];
++	char filepath[100];
++	bool board_specific;
+ 	int bd_api;
+ 	int ret = 0;
+ 
+-	filename = ATH11K_BOARD_API2_FILE;
+ 	boardname = kzalloc(BOARD_NAME_SIZE, GFP_KERNEL);
+ 	if (!boardname) {
+ 		ret = -ENOMEM;
+@@ -1845,14 +1869,24 @@ int ath11k_core_fetch_bdf(struct ath11k_base *ab, struct ath11k_board_data *bd)
+ 		goto exit;
+ 	}
+ 
++	ret = ath11k_core_select_bdf(ab, bd, filepath, sizeof(filepath));
++	if (ret)
++		goto exit;
++	board_specific = !!bd->fw;
++
+ 	bd_api = 2;
+-	ret = ath11k_core_fetch_board_data_api_n(ab, bd, boardname,
++	ret = ath11k_core_fetch_board_data_api_n(ab, bd, filepath, boardname,
+ 						 ATH11K_BD_IE_BOARD,
+ 						 ATH11K_BD_IE_BOARD_NAME,
+ 						 ATH11K_BD_IE_BOARD_DATA);
+ 	if (!ret)
+ 		goto exit;
+ 
++	if (ret != -ENODATA)
++		goto fallback;
++	if (!ab->qmi.target.bdf_ext[0])
++		goto chip_id;
++
+ 	fallback_boardname = kzalloc(BOARD_NAME_SIZE, GFP_KERNEL);
+ 	if (!fallback_boardname) {
+ 		ret = -ENOMEM;
+@@ -1866,13 +1900,17 @@ int ath11k_core_fetch_bdf(struct ath11k_base *ab, struct ath11k_board_data *bd)
+ 		goto exit;
+ 	}
+ 
+-	ret = ath11k_core_fetch_board_data_api_n(ab, bd, fallback_boardname,
++	ret = ath11k_core_fetch_board_data_api_n(ab, bd, filepath, fallback_boardname,
+ 						 ATH11K_BD_IE_BOARD,
+ 						 ATH11K_BD_IE_BOARD_NAME,
+ 						 ATH11K_BD_IE_BOARD_DATA);
+ 	if (!ret)
+ 		goto exit;
+ 
++chip_id:
++	if (ret != -ENODATA || ab->id.bdf_search != ATH11K_BDF_SEARCH_BUS_AND_BOARD)
++		goto fallback;
++
+ 	chip_id_boardname = kzalloc(BOARD_NAME_SIZE, GFP_KERNEL);
+ 	if (!chip_id_boardname) {
+ 		ret = -ENOMEM;
+@@ -1886,7 +1924,7 @@ int ath11k_core_fetch_bdf(struct ath11k_base *ab, struct ath11k_board_data *bd)
+ 		goto exit;
+ 	}
+ 
+-	ret = ath11k_core_fetch_board_data_api_n(ab, bd, chip_id_boardname,
++	ret = ath11k_core_fetch_board_data_api_n(ab, bd, filepath, chip_id_boardname,
+ 						 ATH11K_BD_IE_BOARD,
+ 						 ATH11K_BD_IE_BOARD_NAME,
+ 						 ATH11K_BD_IE_BOARD_DATA);
+@@ -1894,19 +1932,25 @@ int ath11k_core_fetch_bdf(struct ath11k_base *ab, struct ath11k_board_data *bd)
+ 	if (!ret)
+ 		goto exit;
+ 
++fallback:
++	if (board_specific) {
++		ath11k_err(ab, "cannot load board data from %s: %d\n", filepath, ret);
++		goto exit;
++	}
++
++	ath11k_core_free_bdf(ab, bd);
+ 	bd_api = 1;
+ 	ret = ath11k_core_fetch_board_data_api_1(ab, bd, ATH11K_DEFAULT_BOARD_FILE);
+ 	if (ret) {
+-		ath11k_core_create_firmware_path(ab, filename,
+-						 filepath, sizeof(filepath));
+ 		ath11k_err(ab, "failed to fetch board data for %s from %s\n",
+ 			   boardname, filepath);
+-		if (memcmp(boardname, fallback_boardname, strlen(boardname)))
++		if (fallback_boardname)
+ 			ath11k_err(ab, "failed to fetch board data for %s from %s\n",
+ 				   fallback_boardname, filepath);
+ 
+-		ath11k_err(ab, "failed to fetch board data for %s from %s\n",
+-			   chip_id_boardname, filepath);
++		if (chip_id_boardname)
++			ath11k_err(ab, "failed to fetch board data for %s from %s\n",
++				   chip_id_boardname, filepath);
+ 
+ 		ath11k_err(ab, "failed to fetch board.bin from %s\n",
+ 			   ab->hw_params.fw.dir);
+@@ -1917,7 +1961,9 @@ exit:
+ 	kfree(fallback_boardname);
+ 	kfree(chip_id_boardname);
+ 
+-	if (!ret)
++	if (ret)
++		ath11k_core_free_bdf(ab, bd);
++	else
+ 		ath11k_dbg(ab, ATH11K_DBG_BOOT, "using board api %d\n", bd_api);
+ 
+ 	return ret;
+@@ -1926,6 +1972,7 @@ exit:
+ int ath11k_core_fetch_regdb(struct ath11k_base *ab, struct ath11k_board_data *bd)
+ {
+ 	char boardname[BOARD_NAME_SIZE], default_boardname[BOARD_NAME_SIZE];
++	char filepath[100];
+ 	int ret;
+ 
+ 	ret = ath11k_core_create_board_name(ab, boardname, BOARD_NAME_SIZE);
+@@ -1935,7 +1982,9 @@ int ath11k_core_fetch_regdb(struct ath11k_base *ab, struct ath11k_board_data *bd
+ 		goto exit;
+ 	}
+ 
+-	ret = ath11k_core_fetch_board_data_api_n(ab, bd, boardname,
++	ath11k_core_create_firmware_path(ab, ATH11K_BOARD_API2_FILE,
++					 filepath, sizeof(filepath));
++	ret = ath11k_core_fetch_board_data_api_n(ab, bd, filepath, boardname,
+ 						 ATH11K_BD_IE_REGDB,
+ 						 ATH11K_BD_IE_REGDB_NAME,
+ 						 ATH11K_BD_IE_REGDB_DATA);
+@@ -1950,7 +1999,7 @@ int ath11k_core_fetch_regdb(struct ath11k_base *ab, struct ath11k_board_data *bd
+ 		goto exit;
+ 	}
+ 
+-	ret = ath11k_core_fetch_board_data_api_n(ab, bd, default_boardname,
++	ret = ath11k_core_fetch_board_data_api_n(ab, bd, filepath, default_boardname,
+ 						 ATH11K_BD_IE_REGDB,
+ 						 ATH11K_BD_IE_REGDB_NAME,
+ 						 ATH11K_BD_IE_REGDB_DATA);
+diff --git a/drivers/net/wireless/ath/ath11k/core.h b/drivers/net/wireless/ath/ath11k/core.h
+index a0d7259..a66b112 100644
+--- a/drivers/net/wireless/ath/ath11k/core.h
++++ b/drivers/net/wireless/ath/ath11k/core.h
+@@ -1350,7 +1350,7 @@ static inline void ath11k_core_create_firmware_path(struct ath11k_base *ab,
+ 	if (!fw_name)
+ 		fw_name = ath11k_core_get_usecase_firmware(ab);
+ 
+-	if (fw_name && strncmp(filename, "board", 5))
++	if (fw_name && *fw_name && strncmp(filename, "board", 5))
+ 		snprintf(buf, buf_len, "%s/%s/%s/%s", ATH11K_FW_DIR,
+ 			 ab->hw_params.fw.dir, fw_name, filename);
+ 	else
