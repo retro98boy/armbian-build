@@ -1,0 +1,25 @@
+From b72fa41852ac928bd4e5a17e600609a1b94fc3fd Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: qcom: camss: include camnoc_axi_src in VFE clock
+ scaling
+
+SM8250 lists the clock rates on camnoc_axi_src.
+The downstream gate has no rate table.
+Match the source to avoid capture stalls at 19.2 MHz.
+---
+ drivers/media/platform/qcom/camss/camss-vfe.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+index 55c0a0e..2aec6c6 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -914,6 +914,7 @@ static int vfe_match_clock_names(struct vfe_device *vfe,
+ 	return (!strcmp(clock->name, vfe_name) ||
+ 		!strcmp(clock->name, vfe_lite_name) ||
+ 		!strcmp(clock->name, "vfe_lite") ||
++		!strcmp(clock->name, "camnoc_axi_src") ||
+ 		!strcmp(clock->name, "camnoc_axi") ||
+ 		!strcmp(clock->name, "camnoc_rt_axi"));
+ }

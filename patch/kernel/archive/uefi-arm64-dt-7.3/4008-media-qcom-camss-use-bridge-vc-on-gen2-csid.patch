@@ -1,0 +1,104 @@
+From e8bf74b3b600e1980b9764eb57d9a1b258d5f892 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: qcom: camss: use the bridge output VC on Gen2 CSID
+
+Read the virtual channel before configuring CSID.
+Use VC 0 for the test generator and sources without descriptors.
+Reject errors from bridges that implement descriptor queries.
+---
+ .../platform/qcom/camss/camss-csid-gen2.c     |  5 ++-
+ .../media/platform/qcom/camss/camss-csid.c    | 37 +++++++++++++++++++
+ .../media/platform/qcom/camss/camss-csid.h    |  1 +
+ 3 files changed, 41 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csid-gen2.c b/drivers/media/platform/qcom/camss/camss-csid-gen2.c
+index eadcb2f..d25dd6c 100644
+--- a/drivers/media/platform/qcom/camss/camss-csid-gen2.c
++++ b/drivers/media/platform/qcom/camss/camss-csid-gen2.c
+@@ -325,6 +325,7 @@ static void __csid_configure_rdi_stream(struct csid_device *csid, u8 enable, u8
+ static void csid_configure_stream(struct csid_device *csid, u8 enable)
+ {
+ 	struct csid_testgen_config *tg = &csid->testgen;
++	u8 vc = tg->enabled ? 0 : csid->phy.input_vc;
+ 	u8 i;
+ 
+ 	/* Loop through all enabled ports and configure a stream for each */
+@@ -333,8 +334,8 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
+ 			if (tg->enabled)
+ 				__csid_configure_testgen(csid, enable, i, 0);
+ 
+-			__csid_configure_rdi_stream(csid, enable, i, 0);
+-			__csid_configure_rx(csid, &csid->phy, 0);
++			__csid_configure_rdi_stream(csid, enable, i, vc);
++			__csid_configure_rx(csid, &csid->phy, vc);
+ 			__csid_ctrl_rdi(csid, enable, i);
+ 		}
+ }
+diff --git a/drivers/media/platform/qcom/camss/camss-csid.c b/drivers/media/platform/qcom/camss/camss-csid.c
+index 48459b4..f3053a9 100644
+--- a/drivers/media/platform/qcom/camss/camss-csid.c
++++ b/drivers/media/platform/qcom/camss/camss-csid.c
+@@ -748,6 +748,33 @@ static int csid_set_power(struct v4l2_subdev *sd, int on)
+ 	return ret;
+ }
+ 
++/* A single-stream bridge can remap the incoming virtual channel. */
++static int csid_get_bridge_vc(struct csid_device *csid)
++{
++	struct media_pad *src = camss_find_source_pad(&csid->subdev.entity);
++	struct v4l2_mbus_frame_desc fd;
++	struct v4l2_subdev *sd;
++	int ret;
++
++	if (!src || !camss_is_stream_bridge(src->entity))
++		return 0;
++
++	sd = media_entity_to_v4l2_subdev(src->entity);
++	/* Bridges without a descriptor use the same VC 0 default as sensors. */
++	if (!v4l2_subdev_has_op(sd, pad, get_frame_desc))
++		return 0;
++
++	ret = v4l2_subdev_call(sd, pad, get_frame_desc, src->index, &fd);
++	if (ret)
++		return ret == -ENOIOCTLCMD ? -EOPNOTSUPP : ret;
++
++	if (fd.type != V4L2_MBUS_FRAME_DESC_TYPE_CSI2 || fd.num_entries != 1 ||
++	    fd.entry[0].bus.csi2.vc > 31)
++		return -EINVAL;
++
++	return fd.entry[0].bus.csi2.vc;
++}
++
+ /*
+  * csid_set_stream - Enable/disable streaming on CSID module
+  * @sd: CSID V4L2 subdevice
+@@ -778,6 +805,16 @@ static int csid_set_stream(struct v4l2_subdev *sd, int enable)
+ 	}
+ 
+ 	if (csid->phy.need_vc_update) {
++		if (enable && !csid->testgen.enabled && csid->res->hw_ops == &csid_ops_gen2) {
++			ret = csid_get_bridge_vc(csid);
++			if (ret < 0) {
++				dev_err(csid->camss->dev, "Invalid bridge frame descriptor: %d\n",
++					ret);
++				return ret;
++			}
++			csid->phy.input_vc = ret;
++		}
++
+ 		csid->res->hw_ops->configure_stream(csid, enable);
+ 		csid->phy.need_vc_update = false;
+ 	}
+diff --git a/drivers/media/platform/qcom/camss/camss-csid.h b/drivers/media/platform/qcom/camss/camss-csid.h
+index 5296b10..0a712a1 100644
+--- a/drivers/media/platform/qcom/camss/camss-csid.h
++++ b/drivers/media/platform/qcom/camss/camss-csid.h
+@@ -70,6 +70,7 @@ struct csid_phy_config {
+ 	u32 lane_assign;
+ 	u32 en_vc;
+ 	u8 need_vc_update;
++	u8 input_vc;
+ };
+ 
+ struct csid_device;

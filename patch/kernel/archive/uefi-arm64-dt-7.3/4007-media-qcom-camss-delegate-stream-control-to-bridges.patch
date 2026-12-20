@@ -1,0 +1,257 @@
+From d0249cd3e6c0c0fdd81c94eca575d2071c244a84 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: qcom: camss: delegate stream control to CSI-2 bridges
+
+Use the connected bridge output and its single active stream.
+Bridge drivers need no legacy s_stream callback.
+Stop the stream selected at startup.
+---
+ .../platform/qcom/camss/camss-vfe-gen1.c      |  8 ++--
+ drivers/media/platform/qcom/camss/camss-vfe.c |  8 ++--
+ .../media/platform/qcom/camss/camss-video.c   | 44 +++++++++++++++++++
+ .../media/platform/qcom/camss/camss-video.h   |  1 +
+ drivers/media/platform/qcom/camss/camss.c     | 30 ++++++-------
+ drivers/media/platform/qcom/camss/camss.h     | 15 ++++++-
+ 6 files changed, 82 insertions(+), 24 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-gen1.c b/drivers/media/platform/qcom/camss/camss-vfe-gen1.c
+index d84a375..7b847d4 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe-gen1.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-gen1.c
+@@ -170,7 +170,7 @@ static int vfe_enable_output(struct vfe_line *line)
+ 	struct vfe_device *vfe = to_vfe(line);
+ 	struct vfe_output *output = &line->output;
+ 	const struct vfe_hw_ops *ops = vfe->res->hw_ops;
+-	struct media_pad *sensor_pad;
++	struct media_pad *source_pad;
+ 	unsigned long flags;
+ 	unsigned int frame_skip = 0;
+ 	unsigned int i;
+@@ -180,10 +180,10 @@ static int vfe_enable_output(struct vfe_line *line)
+ 	if (!ub_size)
+ 		return -EINVAL;
+ 
+-	sensor_pad = camss_find_sensor_pad(&line->subdev.entity);
+-	if (sensor_pad) {
++	source_pad = camss_find_source_pad(&line->subdev.entity);
++	if (source_pad) {
+ 		struct v4l2_subdev *subdev =
+-			media_entity_to_v4l2_subdev(sensor_pad->entity);
++			media_entity_to_v4l2_subdev(source_pad->entity);
+ 
+ 		v4l2_subdev_call(subdev, sensor, g_skip_frames, &frame_skip);
+ 		/* Max frame skip is 29 frames */
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+index 2aec6c6..c779b1a 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -507,15 +507,15 @@ int vfe_enable_output_v2(struct vfe_line *line)
+ 	struct vfe_device *vfe = to_vfe(line);
+ 	struct vfe_output *output = &line->output;
+ 	const struct vfe_hw_ops *ops = vfe->res->hw_ops;
+-	struct media_pad *sensor_pad;
++	struct media_pad *source_pad;
+ 	unsigned long flags;
+ 	unsigned int frame_skip = 0;
+ 	unsigned int i;
+ 
+-	sensor_pad = camss_find_sensor_pad(&line->subdev.entity);
+-	if (sensor_pad) {
++	source_pad = camss_find_source_pad(&line->subdev.entity);
++	if (source_pad) {
+ 		struct v4l2_subdev *subdev =
+-			media_entity_to_v4l2_subdev(sensor_pad->entity);
++			media_entity_to_v4l2_subdev(source_pad->entity);
+ 
+ 		v4l2_subdev_call(subdev, sensor, g_skip_frames, &frame_skip);
+ 		/* Max frame skip is 29 frames */
+diff --git a/drivers/media/platform/qcom/camss/camss-video.c b/drivers/media/platform/qcom/camss/camss-video.c
+index 0852eb6..025ee31 100644
+--- a/drivers/media/platform/qcom/camss/camss-video.c
++++ b/drivers/media/platform/qcom/camss/camss-video.c
+@@ -249,6 +249,32 @@ static int video_prepare_streaming(struct vb2_queue *q)
+ 	return ret;
+ }
+ 
++/* CAMSS consumes one stream from the connected bridge output. */
++static int camss_start_bridge(struct camss_video *video, struct media_pad *pad)
++{
++	struct v4l2_subdev *sd = media_entity_to_v4l2_subdev(pad->entity);
++	u64 mask = BIT_ULL(0);
++
++	if (sd->flags & V4L2_SUBDEV_FL_STREAMS) {
++		struct v4l2_subdev_state *state;
++		struct v4l2_subdev_route *route;
++
++		mask = 0;
++		state = v4l2_subdev_lock_and_get_active_state(sd);
++		for_each_active_route(&state->routing, route) {
++			if (route->source_pad == pad->index)
++				mask |= BIT_ULL(route->source_stream);
++		}
++		v4l2_subdev_unlock_state(state);
++		if (hweight64(mask) != 1)
++			return -EOPNOTSUPP;
++	}
++
++	/* Stop the same stream even if the bridge later reports a different route. */
++	video->bridge_stream_mask = mask;
++	return v4l2_subdev_enable_streams(sd, pad->index, mask);
++}
++
+ static int video_start_streaming(struct vb2_queue *q, unsigned int count)
+ {
+ 	struct camss_video *video = vb2_get_drv_priv(q);
+@@ -279,6 +305,15 @@ static int video_start_streaming(struct vb2_queue *q, unsigned int count)
+ 			break;
+ 
+ 		entity = pad->entity;
++		if (camss_is_stream_bridge(entity)) {
++			ret = camss_start_bridge(video, pad);
++			if (ret == -ENOIOCTLCMD)
++				ret = -EOPNOTSUPP;
++			if (ret)
++				goto error;
++			break;
++		}
++
+ 		subdev = media_entity_to_v4l2_subdev(entity);
+ 
+ 		ret = v4l2_subdev_call(subdev, video, s_stream, 1);
+@@ -318,6 +353,15 @@ static void video_stop_streaming(struct vb2_queue *q)
+ 
+ 		entity = pad->entity;
+ 		subdev = media_entity_to_v4l2_subdev(entity);
++		if (camss_is_stream_bridge(entity)) {
++			ret = v4l2_subdev_disable_streams(subdev, pad->index,
++							  video->bridge_stream_mask);
++
++			if (ret)
++				dev_warn(video->camss->dev, "Failed to stop %s: %d\n",
++					 subdev->name, ret);
++			break;
++		}
+ 
+ 		ret = v4l2_subdev_call(subdev, video, s_stream, 0);
+ 
+diff --git a/drivers/media/platform/qcom/camss/camss-video.h b/drivers/media/platform/qcom/camss/camss-video.h
+index d3e56e2..f9a379d 100644
+--- a/drivers/media/platform/qcom/camss/camss-video.h
++++ b/drivers/media/platform/qcom/camss/camss-video.h
+@@ -41,6 +41,7 @@ struct camss_video {
+ 	struct v4l2_format active_fmt;
+ 	enum v4l2_buf_type type;
+ 	struct media_pipeline pipe;
++	u64 bridge_stream_mask;
+ 	const struct camss_video_ops *ops;
+ 	struct mutex lock;
+ 	struct mutex q_lock;
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index 68491b1..04c0ff9 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -4599,12 +4599,12 @@ void camss_disable_clocks(int nclocks, struct camss_clock *clock)
+ }
+ 
+ /*
+- * camss_find_sensor_pad - Find the media pad via which the sensor is linked
++ * camss_find_source_pad - Find the sensor or upstream bridge pad
+  * @entity: Media entity to start searching from
+  *
+- * Return a pointer to sensor media pad or NULL if not found
++ * Return the source pad or NULL if the pipeline is incomplete.
+  */
+-struct media_pad *camss_find_sensor_pad(struct media_entity *entity)
++struct media_pad *camss_find_source_pad(struct media_entity *entity)
+ {
+ 	struct media_pad *pad;
+ 
+@@ -4619,33 +4619,33 @@ struct media_pad *camss_find_sensor_pad(struct media_entity *entity)
+ 
+ 		entity = pad->entity;
+ 
+-		if (entity->function == MEDIA_ENT_F_CAM_SENSOR)
++		if (entity->function == MEDIA_ENT_F_CAM_SENSOR || camss_is_stream_bridge(entity))
+ 			return pad;
+ 	}
+ }
+ 
+ /**
+- * camss_get_link_freq - Get link frequency from sensor
++ * camss_get_link_freq - Get link frequency from the CSI-2 source
+  * @entity: Media entity in the current pipeline
+  * @bpp: Number of bits per pixel for the current format
+- * @lanes: Number of lanes in the link to the sensor
++ * @lanes: Number of lanes on the CSI-2 link
+  *
+  * Return link frequency on success or a negative error code otherwise
+  */
+ s64 camss_get_link_freq(struct media_entity *entity, unsigned int bpp,
+ 			unsigned int lanes)
+ {
+-	struct media_pad *sensor_pad;
++	struct media_pad *source_pad;
+ 
+-	sensor_pad = camss_find_sensor_pad(entity);
+-	if (!sensor_pad)
++	source_pad = camss_find_source_pad(entity);
++	if (!source_pad)
+ 		return -ENODEV;
+ 
+-	return v4l2_get_link_freq(sensor_pad, bpp, 2 * lanes);
++	return v4l2_get_link_freq(source_pad, bpp, 2 * lanes);
+ }
+ 
+ /*
+- * camss_get_pixel_clock - Get pixel clock rate from sensor
++ * camss_get_pixel_clock - Get pixel clock rate from the CSI-2 source
+  * @entity: Media entity in the current pipeline
+  * @pixel_clock: Received pixel clock value
+  *
+@@ -4653,15 +4653,15 @@ s64 camss_get_link_freq(struct media_entity *entity, unsigned int bpp,
+  */
+ int camss_get_pixel_clock(struct media_entity *entity, u64 *pixel_clock)
+ {
+-	struct media_pad *sensor_pad;
++	struct media_pad *source_pad;
+ 	struct v4l2_subdev *subdev;
+ 	struct v4l2_ctrl *ctrl;
+ 
+-	sensor_pad = camss_find_sensor_pad(entity);
+-	if (!sensor_pad)
++	source_pad = camss_find_source_pad(entity);
++	if (!source_pad)
+ 		return -ENODEV;
+ 
+-	subdev = media_entity_to_v4l2_subdev(sensor_pad->entity);
++	subdev = media_entity_to_v4l2_subdev(source_pad->entity);
+ 
+ 	ctrl = v4l2_ctrl_find(subdev->ctrl_handler, V4L2_CID_PIXEL_RATE);
+ 
+diff --git a/drivers/media/platform/qcom/camss/camss.h b/drivers/media/platform/qcom/camss/camss.h
+index 93d691c..4b21a1a 100644
+--- a/drivers/media/platform/qcom/camss/camss.h
++++ b/drivers/media/platform/qcom/camss/camss.h
+@@ -167,7 +167,20 @@ void camss_add_clock_margin(u64 *rate);
+ int camss_enable_clocks(int nclocks, struct camss_clock *clock,
+ 			struct device *dev);
+ void camss_disable_clocks(int nclocks, struct camss_clock *clock);
+-struct media_pad *camss_find_sensor_pad(struct media_entity *entity);
++
++/* A bridge bound to CSIPHY can start its own upstream pipeline. */
++static inline bool camss_is_stream_bridge(struct media_entity *entity)
++{
++	struct v4l2_subdev *sd;
++
++	if (entity->function != MEDIA_ENT_F_VID_IF_BRIDGE)
++		return false;
++
++	sd = media_entity_to_v4l2_subdev(entity);
++	return sd->host_priv && v4l2_subdev_has_op(sd, pad, enable_streams);
++}
++
++struct media_pad *camss_find_source_pad(struct media_entity *entity);
+ s64 camss_get_link_freq(struct media_entity *entity, unsigned int bpp,
+ 			unsigned int lanes);
+ int camss_get_pixel_clock(struct media_entity *entity, u64 *pixel_clock);

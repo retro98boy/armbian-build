@@ -1,0 +1,61 @@
+From 2dc5611c4d26322ac546792d3802a62216dea9c3 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: qcom: camss: preserve bridge colorimetry on UYVY RDI
+
+RDI passes the UYVY samples through unchanged.
+Report the source colorimetry to capture clients.
+---
+ .../media/platform/qcom/camss/camss-video.c   | 32 +++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-video.c b/drivers/media/platform/qcom/camss/camss-video.c
+index a151758..7b85b28 100644
+--- a/drivers/media/platform/qcom/camss/camss-video.c
++++ b/drivers/media/platform/qcom/camss/camss-video.c
+@@ -517,6 +517,37 @@ static int video_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
+ 	return 0;
+ }
+ 
++/* RDI passes the bridge's packed YUV samples through unchanged. */
++static void video_apply_bridge_colorimetry(struct camss_video *video,
++					   struct v4l2_pix_format_mplane *pix)
++{
++	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
++	struct v4l2_subdev *sd;
++	struct media_pad *src;
++
++	if (video->line_based || pix->pixelformat != V4L2_PIX_FMT_UYVY ||
++	    !video_is_registered(&video->vdev))
++		return;
++
++	guard(mutex)(&video->camss->media_dev.graph_mutex);
++	src = camss_find_source_pad(&video->vdev.entity);
++	if (!src || !camss_is_stream_bridge(src->entity))
++		return;
++
++	sd = media_entity_to_v4l2_subdev(src->entity);
++	fmt.pad = src->index;
++	if (v4l2_subdev_call_state_active(sd, pad, get_fmt, &fmt) ||
++	    fmt.format.code != MEDIA_BUS_FMT_UYVY8_1X16 ||
++	    fmt.format.colorspace == V4L2_COLORSPACE_DEFAULT)
++		return;
++
++	pix->colorspace = fmt.format.colorspace;
++	pix->ycbcr_enc = fmt.format.ycbcr_enc ?: V4L2_MAP_YCBCR_ENC_DEFAULT(pix->colorspace);
++	pix->quantization = fmt.format.quantization ?:
++		V4L2_MAP_QUANTIZATION_DEFAULT(false, pix->colorspace, pix->ycbcr_enc);
++	pix->xfer_func = fmt.format.xfer_func ?: V4L2_MAP_XFER_FUNC_DEFAULT(pix->colorspace);
++}
++
+ static int __video_try_fmt(struct camss_video *video, struct v4l2_format *f)
+ {
+ 	unsigned int alignment = video->bpl_alignment;
+@@ -577,6 +608,7 @@ static int __video_try_fmt(struct camss_video *video, struct v4l2_format *f)
+ 	pix_mp->quantization = V4L2_MAP_QUANTIZATION_DEFAULT(true,
+ 					pix_mp->colorspace, pix_mp->ycbcr_enc);
+ 	pix_mp->xfer_func = V4L2_MAP_XFER_FUNC_DEFAULT(pix_mp->colorspace);
++	video_apply_bridge_colorimetry(video, pix_mp);
+ 
+ 	if (video->line_based)
+ 		for (i = 0; i < pix_mp->num_planes; i++) {

@@ -1,0 +1,26 @@
+From 629611087fc71b61d985fc7104a50b9b8c7d0a79 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: qcom: camss: reuse CSIPHY links on rebind
+
+The notifier runs again when a camera rejoins the pipeline.
+Keep one link per source and CSIPHY pad pair.
+---
+ drivers/media/platform/qcom/camss/camss.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index 04c0ff9..79f2672 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -5213,6 +5213,10 @@ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
+ 			return -EINVAL;
+ 		}
+ 
++		/* Rebinding an upstream subdevice can leave this link intact. */
++		if (media_entity_find_link(&sensor->pads[i], &input->pads[MSM_CSIPHY_PAD_SINK]))
++			continue;
++
+ 		ret = media_create_pad_link(sensor, i, input,
+ 					    MSM_CSIPHY_PAD_SINK,
+ 					    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED);

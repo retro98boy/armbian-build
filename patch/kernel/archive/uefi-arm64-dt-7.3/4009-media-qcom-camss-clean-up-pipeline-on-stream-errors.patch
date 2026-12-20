@@ -1,0 +1,91 @@
+From c2e3fc064afc7a1893e726fb9418d65a7989472c Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: qcom: camss: complete pipeline cleanup on stream
+ errors
+
+Stop started subdevices in reverse order on failure.
+Finish pipeline cleanup even when a stop callback fails.
+---
+ .../media/platform/qcom/camss/camss-video.c   | 33 +++++++++++++------
+ 1 file changed, 23 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-video.c b/drivers/media/platform/qcom/camss/camss-video.c
+index 025ee31..a151758 100644
+--- a/drivers/media/platform/qcom/camss/camss-video.c
++++ b/drivers/media/platform/qcom/camss/camss-video.c
+@@ -279,6 +279,8 @@ static int video_start_streaming(struct vb2_queue *q, unsigned int count)
+ {
+ 	struct camss_video *video = vb2_get_drv_priv(q);
+ 	struct video_device *vdev = &video->vdev;
++	struct v4l2_subdev *started[MEDIA_ENTITY_ENUM_MAX_DEPTH];
++	unsigned int num_started = 0;
+ 	struct media_entity *entity;
+ 	struct media_pad *pad;
+ 	struct v4l2_subdev *subdev;
+@@ -316,14 +318,30 @@ static int video_start_streaming(struct vb2_queue *q, unsigned int count)
+ 
+ 		subdev = media_entity_to_v4l2_subdev(entity);
+ 
++		if (!v4l2_subdev_has_op(subdev, video, s_stream))
++			continue;
++
++		if (num_started == ARRAY_SIZE(started)) {
++			ret = -ELOOP;
++			goto error;
++		}
++
+ 		ret = v4l2_subdev_call(subdev, video, s_stream, 1);
+-		if (ret < 0 && ret != -ENOIOCTLCMD)
++		if (ret == -ENOIOCTLCMD)
++			ret = -EOPNOTSUPP;
++		if (ret < 0)
+ 			goto error;
++
++		started[num_started++] = subdev;
+ 	}
+ 
+ 	return 0;
+ 
+ error:
++	while (num_started) {
++		subdev = started[--num_started];
++		v4l2_subdev_call(subdev, video, s_stream, 0);
++	}
+ 	video_device_pipeline_stop(vdev);
+ 
+ flush_buffers:
+@@ -339,7 +357,6 @@ static void video_stop_streaming(struct vb2_queue *q)
+ 	struct media_entity *entity;
+ 	struct media_pad *pad;
+ 	struct v4l2_subdev *subdev;
+-	int ret;
+ 
+ 	entity = &vdev->entity;
+ 	while (1) {
+@@ -354,8 +371,8 @@ static void video_stop_streaming(struct vb2_queue *q)
+ 		entity = pad->entity;
+ 		subdev = media_entity_to_v4l2_subdev(entity);
+ 		if (camss_is_stream_bridge(entity)) {
+-			ret = v4l2_subdev_disable_streams(subdev, pad->index,
+-							  video->bridge_stream_mask);
++			int ret = v4l2_subdev_disable_streams(subdev, pad->index,
++							      video->bridge_stream_mask);
+ 
+ 			if (ret)
+ 				dev_warn(video->camss->dev, "Failed to stop %s: %d\n",
+@@ -363,12 +380,8 @@ static void video_stop_streaming(struct vb2_queue *q)
+ 			break;
+ 		}
+ 
+-		ret = v4l2_subdev_call(subdev, video, s_stream, 0);
+-
+-		if (ret) {
+-			dev_err(video->camss->dev, "Video pipeline stop failed: %d\n", ret);
+-			return;
+-		}
++		/* The V4L2 s_stream wrapper reports stop errors. */
++		v4l2_subdev_call(subdev, video, s_stream, 0);
+ 	}
+ 
+ 	video_device_pipeline_stop(vdev);
