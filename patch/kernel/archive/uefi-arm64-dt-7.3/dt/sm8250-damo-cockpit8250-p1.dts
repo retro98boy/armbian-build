@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2020, Linaro Ltd.
+ * Copyright (c) 2025 retro98boy <retro98boy@qq.com>
+ */
+
+#include "sm8250-damo-cockpit8250.dts"
+#include <dt-bindings/media/video-interfaces.h>
+
+/ {
+	/*
+	 * Each remote GW5200 supplies YUV422 on virtual channel 0.
+	 * The serializer uses reg as its alias and maxim,default-address (0x40) at power-up.
+	 * The camera endpoint describes the GW5200 output with sensing,vc-id (0-3, default 0).
+	 * The serializer output selects maxim,stream-id (0-3, default 2) for both GMSL2 ends.
+	 * The deserializer output selects maxim,output-vc (0-3, default 0) for CSI-2.
+	 */
+	camera-u42 {
+		compatible = "sensing,sg2-imx390c-5200-gmsl2";
+		label = "u42";
+		enable-gpios = <&u42_ser 0 GPIO_ACTIVE_HIGH>;
+		trigger-gpios = <&u42_ser 7 GPIO_ACTIVE_HIGH>;
+
+		port {
+			u42_isp_out: endpoint {
+				remote-endpoint = <&u42_ser_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+
+	camera-u49 {
+		compatible = "sensing,sg2-imx390c-5200-gmsl2";
+		label = "u49";
+		enable-gpios = <&u49_ser 0 GPIO_ACTIVE_HIGH>;
+		trigger-gpios = <&u49_ser 7 GPIO_ACTIVE_HIGH>;
+
+		port {
+			u49_isp_out: endpoint {
+				remote-endpoint = <&u49_ser_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+
+	camera-u56 {
+		compatible = "sensing,sg2-imx390c-5200-gmsl2";
+		label = "u56";
+		enable-gpios = <&u56_ser 0 GPIO_ACTIVE_HIGH>;
+		trigger-gpios = <&u56_ser 7 GPIO_ACTIVE_HIGH>;
+
+		port {
+			u56_isp_out: endpoint {
+				remote-endpoint = <&u56_ser_in>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <0>;
+				data-lanes = <1 2 3 4>;
+			};
+		};
+	};
+
+	/* MAX9296 U42 */
+	gpio-i2c0 {
+		compatible = "i2c-gpio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_i2c0_pins>;
+		scl-gpios = <&tlmm 104 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		sda-gpios = <&tlmm 103 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+
+		u42_ser: serializer@47 {
+			compatible = "maxim,max9295a";
+			reg = <0x47>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-reserved-ranges = <1 6>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					u42_ser_in: endpoint {
+						remote-endpoint = <&u42_isp_out>;
+						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+						clock-lanes = <0>;
+						data-lanes = <1 2 3 4>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					u42_ser_out: endpoint {
+						remote-endpoint = <&u42_des_in>;
+						maxim,stream-id = <2>;
+					};
+				};
+			};
+		};
+
+		deserializer@48 {
+			compatible = "maxim,max9296a";
+			reg = <0x48>;
+			label = "U42";
+			vdd-supply = <&max9296_u42_vdd>;
+			vddio-supply = <&max9296_u42_vdd2>;
+			poc-supply = <&max9296_poc>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					u42_des_in: endpoint {
+						remote-endpoint = <&u42_ser_out>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					u42_out: endpoint {
+						remote-endpoint = <&u42_in>;
+						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+						clock-lanes = <0>;
+						data-lanes = <1 2 3 4>;
+						link-frequencies = /bits/ 64 <750000000>;
+					};
+				};
+			};
+		};
+	};
+
+	/* MAX9296 U49 */
+	gpio-i2c1 {
+		compatible = "i2c-gpio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_i2c1_pins>;
+		scl-gpios = <&tlmm 106 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		sda-gpios = <&tlmm 105 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+
+		u49_ser: serializer@47 {
+			compatible = "maxim,max9295a";
+			reg = <0x47>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-reserved-ranges = <1 6>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					u49_ser_in: endpoint {
+						remote-endpoint = <&u49_isp_out>;
+						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+						clock-lanes = <0>;
+						data-lanes = <1 2 3 4>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					u49_ser_out: endpoint {
+						remote-endpoint = <&u49_des_in>;
+						maxim,stream-id = <2>;
+					};
+				};
+			};
+		};
+
+		deserializer@48 {
+			compatible = "maxim,max9296a";
+			reg = <0x48>;
+			label = "U49";
+			vdd-supply = <&max9296_u49_vdd>;
+			vddio-supply = <&max9296_u49_vdd2>;
+			poc-supply = <&max9296_poc>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					u49_des_in: endpoint {
+						remote-endpoint = <&u49_ser_out>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					u49_out: endpoint {
+						remote-endpoint = <&u49_in>;
+						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+						clock-lanes = <0>;
+						data-lanes = <1 2 3 4>;
+						link-frequencies = /bits/ 64 <750000000>;
+					};
+				};
+			};
+		};
+	};
+
+	/* MAX9296 U56 */
+	gpio-i2c2 {
+		compatible = "i2c-gpio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_i2c2_pins>;
+		scl-gpios = <&tlmm 108 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		sda-gpios = <&tlmm 107 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+
+		u56_ser: serializer@47 {
+			compatible = "maxim,max9295a";
+			reg = <0x47>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-reserved-ranges = <1 6>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					u56_ser_in: endpoint {
+						remote-endpoint = <&u56_isp_out>;
+						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+						clock-lanes = <0>;
+						data-lanes = <1 2 3 4>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					u56_ser_out: endpoint {
+						remote-endpoint = <&u56_des_in>;
+						maxim,stream-id = <2>;
+					};
+				};
+			};
+		};
+
+		deserializer@48 {
+			compatible = "maxim,max9296a";
+			reg = <0x48>;
+			label = "U56";
+			vdd-supply = <&max9296_u56_vdd>;
+			vddio-supply = <&max9296_u56_vdd2>;
+			poc-supply = <&max9296_poc>;
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					u56_des_in: endpoint {
+						remote-endpoint = <&u56_ser_out>;
+					};
+				};
+
+				port@1 {
+					reg = <1>;
+
+					u56_out: endpoint {
+						remote-endpoint = <&u56_in>;
+						bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+						clock-lanes = <0>;
+						data-lanes = <1 2 3 4>;
+						link-frequencies = /bits/ 64 <750000000>;
+					};
+				};
+			};
+		};
+	};
+
+	/* VTERM and VDD */
+	max9296_u42_vdd: regulator-max9296-u42-vdd {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 109 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_u42_vdd_en>;
+		regulator-name = "max9296_u42_vdd";
+		vin-supply = <&usb_hub_pwr>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* VTERM and VDD */
+	max9296_u49_vdd: regulator-max9296-u49-vdd {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 130 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_u49_vdd_en>;
+		regulator-name = "max9296_u49_vdd";
+		vin-supply = <&usb_hub_pwr>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* VTERM and VDD */
+	max9296_u56_vdd: regulator-max9296-u56-vdd {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 131 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_u56_vdd_en>;
+		regulator-name = "max9296_u56_vdd";
+		vin-supply = <&usb_hub_pwr>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* VDDIO, VDD18 and PWDNB */
+	max9296_u42_vdd2: regulator-max9296-u42-vdd2 {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 68 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_u42_vdd2_en>;
+		regulator-name = "max9296_u42_vdd2";
+		vin-supply = <&usb_hub_pwr>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* VDDIO, VDD18 and PWDNB */
+	max9296_u49_vdd2: regulator-max9296-u49-vdd2 {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 70 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_u49_vdd2_en>;
+		regulator-name = "max9296_u49_vdd2";
+		vin-supply = <&usb_hub_pwr>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* VDDIO, VDD18 and PWDNB */
+	max9296_u56_vdd2: regulator-max9296-u56-vdd2 {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 88 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_u56_vdd2_en>;
+		regulator-name = "max9296_u56_vdd2";
+		vin-supply = <&usb_hub_pwr>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	max9296_poc: regulator-max9296-poc {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max9296_poc_en>;
+		regulator-name = "max9296_poc";
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&camss {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+
+	ports {
+		port@3 {
+			u42_in: endpoint {
+				remote-endpoint = <&u42_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+
+		port@4 {
+			u49_in: endpoint {
+				remote-endpoint = <&u49_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+
+		port@5 {
+			u56_in: endpoint {
+				remote-endpoint = <&u56_out>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+	};
+};
+
+&tlmm {
+	max9296_u42_vdd_en: max9296-u42-vdd-en {
+		pins = "gpio109";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	max9296_u49_vdd_en: max9296-u49-vdd-en {
+		pins = "gpio130";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	max9296_u56_vdd_en: max9296-u56-vdd-en {
+		pins = "gpio131";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	max9296_u42_vdd2_en: max9296-u42-vdd2-en {
+		pins = "gpio68";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	max9296_u49_vdd2_en: max9296-u49-vdd2-en {
+		pins = "gpio70";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	max9296_u56_vdd2_en: max9296-u56-vdd2-en {
+		pins = "gpio88";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	max9296_poc_en: max9296-poc-en {
+		pins = "gpio39";
+		function = "gpio";
+		output-low;
+		bias-pull-up;
+	};
+
+	gpio_i2c0_pins: gpio-i2c0-pins {
+		pins = "gpio103", "gpio104";
+		function = "gpio";
+		drive-strength = <2>; /* 2 mA */
+		output-high;
+		bias-pull-up;
+	};
+
+	gpio_i2c1_pins: gpio-i2c1-pins {
+		pins = "gpio105", "gpio106";
+		function = "gpio";
+		drive-strength = <2>; /* 2 mA */
+		output-high;
+		bias-pull-up;
+	};
+
+	gpio_i2c2_pins: gpio-i2c2-pins {
+		pins = "gpio107", "gpio108";
+		function = "gpio";
+		drive-strength = <2>; /* 2 mA */
+		output-high;
+		bias-pull-up;
+	};
+};

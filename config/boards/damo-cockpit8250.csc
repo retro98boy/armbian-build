@@ -20,6 +20,12 @@ declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf bluez"
 # Use the full firmware, complete linux-firmware plus Armbian's (for qcom/a650_sqe.fw)
 declare -g BOARD_FIRMWARE_INSTALL="-full"
 
+function extension_prepare_config__900_damo-cockpit8250() {
+	# The base and P1 device trees share the same model and compatible strings.
+	# Disable Stubble so it cannot replace the DTB that GRUB selects.
+	declare -g KERNEL_DO_STUBBLE="no"
+}
+
 function post_family_tweaks_bsp__damo-cockpit8250() {
 	local bsp="${SRC}/packages/bsp/damo-cockpit8250"
 	local gadget="${SRC}/packages/bsp/usb-gadget-network"
