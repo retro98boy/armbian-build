@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ACTION!="remove", SUBSYSTEM=="video4linux", KERNEL=="v4l-subdev[0-9]*", DRIVERS=="maxim_max9296", \
+    TAG+="systemd", ENV{SYSTEMD_WANTS}+="damo-cockpit8250-camera@%n.service"

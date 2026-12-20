@@ -1,0 +1,208 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Route one board-mounted MAX9296 to a free CAMSS capture node."""
+
+import fcntl
+import os
+import re
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import NamedTuple
+
+
+def run(*args):
+    return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, timeout=5).stdout
+
+
+class Link(NamedTuple):
+    source: str
+    pad: int
+    sink: str
+    enabled: bool
+
+    def spec(self):
+        return f'"{self.source}":{self.pad} -> "{self.sink}":0'
+
+
+def parse_format(text, entity, pad):
+    formats = re.findall(r"fmt:(\w+)/(\d+)x(\d+)(?:@\d+/\d+)? field:none", text)
+    if len(formats) != 1:
+        raise RuntimeError(f"Expected one progressive format on {entity}:{pad}")
+    return formats[0]
+
+
+def camera_graph(media, subdev):
+    try:
+        text = run("media-ctl", "-d", media, "-p")
+    except subprocess.CalledProcessError:
+        return None
+    if not re.search(r"^driver\s+qcom-camss$", text, re.MULTILINE):
+        return None
+
+    nodes, links = {}, []
+    bridge = None
+    for entity in re.split(r"^- entity \d+: ", text, flags=re.MULTILINE)[1:]:
+        name = entity.partition(" (")[0]
+        match = re.search(r"device node name (/dev/\S+)", entity)
+        if match:
+            nodes[name] = match[1]
+        for pad in re.finditer(r"pad(\d+): SOURCE(.*?)(?=\n\s*pad\d+:|\Z)", entity, re.DOTALL):
+            # MAX9296 reports a format only when the whole upstream chain responds.
+            if match and match[1] == subdev and "fmt:" in pad[2]:
+                bridge = name
+                fmt = parse_format(pad[2], name, pad[1])
+            for sink, flags in re.findall(r'-> "([^"]+)":0 \[([^]]*)\]', pad[2]):
+                links.append(Link(name, int(pad[1]), sink, "ENABLED" in flags))
+    if bridge and any(e.enabled and e.source == bridge for e in links):
+        return nodes, links, bridge, fmt
+    return None
+
+
+def discover(subdev):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        for media in Path("/dev").glob("media[0-9]*"):
+            if camera_graph(media, subdev):
+                yield media
+        time.sleep(0.2)
+    raise RuntimeError(f"Missing CAMSS graph or upstream format for {subdev}")
+
+
+def route(links, bridge):
+    outputs = [e for e in links if e.source == bridge and e.enabled]
+    if len(outputs) != 1 or not re.fullmatch(r"msm_csiphy\d+", outputs[0].sink):
+        raise RuntimeError(f"Expected one CSIPHY on {bridge}")
+    output = outputs[0]
+
+    def candidates(source, pattern):
+        choices = [e for e in links if e.source == source and re.fullmatch(pattern, e.sink)]
+        active = [e for e in choices if e.enabled]
+        if len(active) > 1:
+            raise RuntimeError(f"Ambiguous links from {source}")
+        for link in active or choices:
+            if not any(e.enabled and e.sink == link.sink and e != link for e in links):
+                yield link
+
+    # Reuse the current route. Never redirect another input or share a VFE.
+    for csid in candidates(output.sink, r"msm_csid\d+"):
+        for rdi in candidates(csid.sink, r"msm_vfe\d+_rdi\d+"):
+            prefix = rdi.sink.split("_rdi")[0] + "_rdi"
+            if any(e.enabled and e.sink.startswith(prefix) and e != rdi for e in links):
+                continue
+            for video in links:
+                if (
+                    video.source == rdi.sink
+                    and video.enabled
+                    and re.fullmatch(r"msm_vfe\d+_video\d+", video.sink)
+                ):
+                    return output, csid, rdi, video.sink
+    raise RuntimeError(f"No free CSID and VFE for {bridge}")
+
+
+@contextmanager
+def configure(media, nodes, path, fmt):
+    """Release newly enabled links if configuration or publication fails."""
+    output, csid, rdi, capture_entity = path
+    video_node = nodes[capture_entity]
+    if not re.fullmatch(r"/dev/video\d+", video_node) or not Path(video_node).is_char_device():
+        raise RuntimeError(f"Invalid capture node {video_node}")
+    code, width, height = fmt
+    match = re.fullmatch(r"(UYVY|YUYV|VYUY|YVYU)8_(1X16|2X8)", code)
+    if not match:
+        raise RuntimeError(f"Unsupported media bus code {code}")
+    fourcc = match[1]
+    changed = []
+    try:
+        for link in (csid, rdi):
+            if not link.enabled:
+                run("media-ctl", "-d", media, "-l", link.spec() + " [1]")
+                changed.append(link)
+        entities = (output.sink, csid.sink, rdi.sink)
+        spec = f"[fmt:{code}/{width}x{height} field:none]"
+        run("media-ctl", "-d", media, "-V", ",".join(f'"{name}":0 {spec}' for name in entities))
+        for entity in entities:
+            text = run("media-ctl", "-d", media, "--get-v4l2", f'"{entity}":0')
+            if parse_format(text, entity, 0) != fmt:
+                raise RuntimeError(f"Format mismatch on {entity}")
+        run("v4l2-ctl", "-d", video_node, f"--set-fmt-video=width={width},height={height},pixelformat={fourcc}")
+        actual = run("v4l2-ctl", "-d", video_node, "--get-fmt-video")
+        if not re.search(rf"Width/Height\s*:\s*{width}/{height}\b", actual) or f"'{fourcc}'" not in actual:
+            raise RuntimeError(f"Format mismatch on {video_node}")
+        yield video_node
+    except Exception:
+        for link in reversed(changed):
+            try:
+                run("media-ctl", "-d", media, "-l", link.spec() + " [0]")
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Failed to disable {link.spec()}: {exc}", file=sys.stderr)
+        raise
+    print(f"{csid.spec()}, {rdi.spec()}, {video_node} {fourcc} {width}x{height}")
+
+
+@contextmanager
+def camera_lock():
+    with open("/run/damo-cockpit8250-camera.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def prepare_alias(alias):
+    if alias.is_symlink() and not alias.exists() and re.fullmatch(r"/dev/video\d+", os.readlink(alias)):
+        alias.unlink()
+    elif os.path.lexists(alias):
+        raise FileExistsError(f"Refusing to replace {alias}")
+
+
+def setup(subdev, state):
+    device = Path("/sys/class/video4linux") / subdev / "device"
+    if (device / "driver").resolve(strict=True).name != "maxim_max9296":
+        raise RuntimeError(f"Unexpected driver for {subdev}")
+    label = (device / "of_node/label").read_bytes().rstrip(b"\0").decode("ascii").lower()
+    if not re.fullmatch(r"u[0-9]+", label):
+        raise RuntimeError(f"Unexpected MAX9296 label {label!r}")
+    alias = Path(f"/dev/video-{label}")
+    state.parent.mkdir(exist_ok=True)
+    subdev_node = f"/dev/{subdev}"
+    for media in discover(subdev_node):
+        with camera_lock():
+            # Another camera may have claimed a CSID or VFE while we waited.
+            graph = camera_graph(media, subdev_node)
+            if not graph:
+                continue
+            nodes, links, bridge, fmt = graph
+            prepare_alias(alias)
+            with configure(media, nodes, route(links, bridge), fmt) as video_node:
+                state.write_text(f"{alias} {video_node}\n")
+                alias.symlink_to(video_node)
+            print(f"{alias} -> {video_node}")
+            return
+
+
+def cleanup(state):
+    if state.exists():
+        alias, target = state.read_text().split()
+        if os.path.islink(alias) and os.readlink(alias) == target:
+            os.unlink(alias)
+        state.unlink()
+
+
+def main():
+    action, index = sys.argv[1:]
+    if action not in ("start", "stop") or not re.fullmatch(r"[0-9]+", index):
+        raise ValueError("Expected start|stop SUBDEV_NUMBER")
+    state = Path(f"/run/damo-cockpit8250-camera-{index}/link")
+    if action == "stop":
+        with camera_lock():
+            cleanup(state)
+    else:
+        setup(f"v4l-subdev{index}", state)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))

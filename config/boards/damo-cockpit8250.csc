@@ -15,7 +15,7 @@ declare -g UEFISIZE=512
 enable_extension "grub-with-dtb"
 enable_extension "grub-ufs"
 
-declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf bluez"
+declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf bluez python3 v4l-utils"
 
 # Use the full firmware, complete linux-firmware plus Armbian's (for qcom/a650_sqe.fw)
 declare -g BOARD_FIRMWARE_INSTALL="-full"
@@ -37,6 +37,11 @@ function post_family_tweaks_bsp__damo-cockpit8250() {
 	install -Dm755 -t "${destination}/usr/local/bin" \
 		"${gadget}/setup-usbgadget-network.sh" "${gadget}/remove-usbgadget-network.sh"
 	install -Dm644 -t "${units}" "${gadget}/usbgadget-rndis.service"
+
+	display_alert "$BOARD" "Installing camera rules, service and setup script" "info"
+	install -Dm644 -t "${destination}/usr/lib/udev/rules.d" "${bsp}/90-damo-cockpit8250-camera.rules"
+	install -Dm644 -t "${units}" "${bsp}/damo-cockpit8250-camera@.service"
+	install -Dm755 -t "${destination}/usr/libexec" "${bsp}/damo-cockpit8250-camera-setup"
 
 	display_alert "$BOARD" "Installing Bluetooth MAC address script and service" "info"
 	install -Dm755 -t "${destination}/usr/local/bin" "${bluetooth}/bt-fixed-mac.sh"

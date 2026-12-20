@@ -1,0 +1,13 @@
+[Unit]
+Description=DAMO Cockpit8250 camera on /dev/v4l-subdev%i
+BindsTo=dev-v4l\x2dsubdev%i.device
+After=dev-v4l\x2dsubdev%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=damo-cockpit8250-camera-%i
+Environment=LC_ALL=C
+ExecStart=/usr/libexec/damo-cockpit8250-camera-setup start %i
+ExecStopPost=/usr/libexec/damo-cockpit8250-camera-setup stop %i
+TimeoutStartSec=30
