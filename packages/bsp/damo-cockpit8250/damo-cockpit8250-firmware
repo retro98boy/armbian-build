@@ -1,0 +1,14 @@
+#!/bin/bash
+
+set -e
+
+[[ "$1" == "prereqs" ]] && exit 0
+
+. /usr/share/initramfs-tools/hook-functions
+
+add_firmware "qcom/sm8250/damo-cockpit8250/qupfw.mbn"
+add_firmware "qcom/sm8250/adsp.mbn"
+add_firmware "qcom/sm8250/cdsp.mbn"
+add_firmware "qcom/sm8250/a650_zap.mbn"
+add_firmware "qcom/a650_sqe.fw"
+add_firmware "qcom/a650_gmu.bin"

@@ -20,53 +20,27 @@ declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf"
 # Use the full firmware, complete linux-firmware plus Armbian's (for qcom/a650_sqe.fw)
 declare -g BOARD_FIRMWARE_INSTALL="-full"
 
-function post_family_tweaks_bsp__damo-cockpit8250_firmware() {
-	display_alert "$BOARD" "Install firmwares for DAMO Cockpit8250" "info"
+function post_family_tweaks_bsp__damo-cockpit8250() {
+	local bsp="${SRC}/packages/bsp/damo-cockpit8250"
+	local bluetooth="${SRC}/packages/bsp/generate-bt-mac-addr"
+	local units="${destination}/usr/lib/systemd/system"
+	local ucm="${destination}/usr/share/alsa/ucm2"
 
-	# Bluetooth MAC addr setup service
-	mkdir -p $destination/usr/local/bin/
-	mkdir -p $destination/usr/lib/systemd/system/
-	install -Dm655 $SRC/packages/bsp/generate-bt-mac-addr/bt-fixed-mac.sh $destination/usr/local/bin/
-	install -Dm644 $SRC/packages/bsp/generate-bt-mac-addr/bt-fixed-mac.service $destination/usr/lib/systemd/system/
+	display_alert "$BOARD" "Installing Bluetooth MAC address script and service" "info"
+	install -Dm755 -t "${destination}/usr/local/bin" "${bluetooth}/bt-fixed-mac.sh"
+	install -Dm644 -t "${units}" "${bluetooth}/bt-fixed-mac.service"
 
-	# Add firmwares
-	mkdir -p $destination/lib/firmware/qcom/sm8250/damo-cockpit8250
-	install -Dm644 $SRC/packages/bsp/damo-cockpit8250/qupfw.mbn $destination/lib/firmware/qcom/sm8250/damo-cockpit8250/
-
-	return 0
-}
-
-function post_family_tweaks__damo-cockpit8250_enable_services() {
-	chroot_sdcard systemctl enable bt-fixed-mac.service
-
-	return 0
-}
-
-function post_family_tweaks_bsp__damo-cockpit8250_bsp_firmware_in_initrd() {
-	display_alert "Adding to bsp-cli" "${BOARD}: firmware in initrd" "info"
-	declare file_added_to_bsp_destination # will be filled in by add_file_from_stdin_to_bsp_destination
-	add_file_from_stdin_to_bsp_destination "/etc/initramfs-tools/hooks/damo-cockpit8250-firmware" <<- 'FIRMWARE_HOOK'
-		#!/bin/bash
-		[[ "$1" == "prereqs" ]] && exit 0
-		. /usr/share/initramfs-tools/hook-functions
-		for f in /lib/firmware/qcom/sm8250/damo-cockpit8250/* ; do
-			add_firmware "${f#/lib/firmware/}"
-		done
-		add_firmware "qcom/a650_sqe.fw" # extra one for dpu
-		add_firmware "qcom/a650_gmu.bin" # extra one for gpu
-	FIRMWARE_HOOK
-	run_host_command_logged chmod -v +x "${file_added_to_bsp_destination}"
-}
-
-function post_family_tweaks_bsp__damo-cockpit8250_alsa-ucm() {
-	display_alert "${BOARD}" "Installing ALSA UCM configuration files" "info"
-
-	install -Dm644 "${SRC}/packages/bsp/damo-cockpit8250/damo-cockpit8250-HiFi.conf" \
-		"${destination}/usr/share/alsa/ucm2/Qualcomm/sm8250/damo-cockpit8250-HiFi.conf"
-	install -Dm644 "${SRC}/packages/bsp/damo-cockpit8250/damo-cockpit8250.conf" \
-		"${destination}/usr/share/alsa/ucm2/Qualcomm/sm8250/damo-cockpit8250.conf"
-
-	mkdir -p "${destination}/usr/share/alsa/ucm2/conf.d/sm8250"
+	display_alert "$BOARD" "Installing ALSA UCM configuration files" "info"
+	install -Dm644 -t "${ucm}/Qualcomm/sm8250" \
+		"${bsp}/damo-cockpit8250-HiFi.conf" "${bsp}/damo-cockpit8250.conf"
+	mkdir -p "${ucm}/conf.d/sm8250"
 	ln -sfv ../../Qualcomm/sm8250/damo-cockpit8250.conf \
-		"${destination}/usr/share/alsa/ucm2/conf.d/sm8250/damo-DAMOCockpit8250-.conf"
+		"${ucm}/conf.d/sm8250/damo-cockpit8250.conf"
+
+	display_alert "$BOARD" "Installing initramfs hook for firmware" "info"
+	install -Dm755 -t "${destination}/etc/initramfs-tools/hooks" "${bsp}/damo-cockpit8250-firmware"
+}
+
+function post_family_tweaks__damo-cockpit8250() {
+	chroot_sdcard systemctl enable bt-fixed-mac.service
 }
