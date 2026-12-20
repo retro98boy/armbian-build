@@ -22,9 +22,15 @@ declare -g BOARD_FIRMWARE_INSTALL="-full"
 
 function post_family_tweaks_bsp__damo-cockpit8250() {
 	local bsp="${SRC}/packages/bsp/damo-cockpit8250"
+	local gadget="${SRC}/packages/bsp/usb-gadget-network"
 	local bluetooth="${SRC}/packages/bsp/generate-bt-mac-addr"
 	local units="${destination}/usr/lib/systemd/system"
 	local ucm="${destination}/usr/share/alsa/ucm2"
+
+	display_alert "$BOARD" "Installing USB gadget network scripts and service" "info"
+	install -Dm755 -t "${destination}/usr/local/bin" \
+		"${gadget}/setup-usbgadget-network.sh" "${gadget}/remove-usbgadget-network.sh"
+	install -Dm644 -t "${units}" "${gadget}/usbgadget-rndis.service"
 
 	display_alert "$BOARD" "Installing Bluetooth MAC address script and service" "info"
 	install -Dm755 -t "${destination}/usr/local/bin" "${bluetooth}/bt-fixed-mac.sh"
@@ -43,4 +49,10 @@ function post_family_tweaks_bsp__damo-cockpit8250() {
 
 function post_family_tweaks__damo-cockpit8250() {
 	chroot_sdcard systemctl enable bt-fixed-mac.service
+}
+
+function post_armbian_repo_customize_image__damo-cockpit8250() {
+	do_with_retries 3 chroot_sdcard_apt_get_install unudhcpd
+	# The shared service uses NCM despite its legacy RNDIS name.
+	chroot_sdcard systemctl enable usbgadget-rndis.service
 }
