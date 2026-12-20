@@ -1,0 +1,5 @@
+config:
+  dts-directories:
+    - { source: "dt", target: "arch/arm64/boot/dts/qcom" }
+  auto-patch-dt-makefile:
+    - { directory: "arch/arm64/boot/dts/qcom", config-var: "CONFIG_ARCH_QCOM" }

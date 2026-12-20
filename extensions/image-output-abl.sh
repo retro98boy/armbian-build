@@ -1,18 +1,10 @@
 # @description Repackages the finished image into Android Boot Loader (ABL) format for Qualcomm/Snapdragon boards. Adds `mkbootimg` as a host dep, splits the rootfs into a separate `.rootfs.img`, then builds a gzipped-kernel boot image for each DTB in `ABL_DTB_LIST` plus a single recovery image from the first entry, `ABL_DTB_LIST[0]`. Skips when `UEFI_GRUB_TARGET` or `BOOTFS_TYPE` is set. A board can set `ABL_MKBOOTIMG` to its own packer, called as `<packer> <kernel> <initrd> <dtb> <output> [cmdline]`, when its bootloader needs another boot image format (OnePlus kebab: header v2).
 
 function add_host_dependencies__abl_host_deps() {
-	if [[ $BOARD == damo-cockpit8250 ]]; then
-		return 0
-	fi
-
 	EXTRA_BUILD_DEPS+=("build-tools::mkbootimg")
 }
 
 function post_build_image__900_convert_to_abl_img() {
-	if [[ $BOARD == damo-cockpit8250 ]]; then
-		return 0
-	fi
-
 	[[ -z $version ]] && exit_with_error "version is not set"
 
 	if [[ -n "$UEFI_GRUB_TARGET" ]]; then

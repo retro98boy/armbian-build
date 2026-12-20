@@ -19,9 +19,6 @@
 / {
 	model = "DAMO Cockpit8250";
 	compatible = "damo,cockpit8250", "qcom,sm8250";
-	/* required for abl to select correct board */
-	qcom,msm-id = <0x1e1 0x20001>;
-	qcom,board-id = <0x1001f 0x01>;
 
 	aliases {
 		serial0 = &uart12;

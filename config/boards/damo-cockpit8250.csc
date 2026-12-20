@@ -3,15 +3,19 @@ declare -g BOARD_NAME="Cockpit8250"
 declare -g BOARD_VENDOR="alibaba"
 declare -g BOARD_MAINTAINER="retro98boy"
 declare -g INTRODUCED="2025"
-declare -g BOARDFAMILY="sm8250"
-declare -g KERNEL_TARGET="current,edge"
-declare -g KERNEL_TEST_TARGET="current"
+declare -g BOARDFAMILY="uefi-arm64-dt"
+declare -g KERNEL_TARGET="edge"
+declare -g KERNEL_TEST_TARGET="edge"
 declare -g EXTRAWIFI="no"
-declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf" # Contain ALSA UCM top-level configuration file
+
 declare -g BOOTCONFIG="none"
 declare -g BOOT_FDT_FILE="qcom/sm8250-damo-cockpit8250.dtb"
-declare -g GRUB_CMDLINE_LINUX_DEFAULT="efi=noruntime console=ttyMSM0,115200n8"
+declare -g GRUB_CMDLINE_LINUX_DEFAULT="rootwait quiet video=efifb:off efi=noruntime console=ttyMSM0,115200n8"
+declare -g UEFISIZE=512
 enable_extension "grub-with-dtb"
+enable_extension "grub-ufs"
+
+declare -g PACKAGE_LIST_BOARD="alsa-ucm-conf"
 
 # Use the full firmware, complete linux-firmware plus Armbian's (for qcom/a650_sqe.fw)
 declare -g BOARD_FIRMWARE_INSTALL="-full"
