@@ -1,0 +1,321 @@
+From 6a5cf14ed70155c51552ad3f769ead22a18da32c Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: platform: add the SG2-IMX390C-5200-GMSL2 camera
+
+The module supplies 1080p UYVY at 30 frames per second.
+Disable the ISP if the trigger sequence fails.
+---
+ drivers/media/platform/Kconfig                |  12 +
+ drivers/media/platform/Makefile               |   1 +
+ .../media/platform/sg2-imx390c-5200-gmsl2.c   | 269 ++++++++++++++++++
+ 3 files changed, 282 insertions(+)
+ create mode 100644 drivers/media/platform/sg2-imx390c-5200-gmsl2.c
+
+diff --git a/drivers/media/platform/Kconfig b/drivers/media/platform/Kconfig
+index 2c7699b..5a8b447 100644
+--- a/drivers/media/platform/Kconfig
++++ b/drivers/media/platform/Kconfig
+@@ -61,6 +61,18 @@ config VIDEO_MUX
+ 	help
+ 	  This driver provides support for N:1 video bus multiplexers.
+ 
++config VIDEO_SG2_IMX390C_5200_GMSL2
++	tristate "Sensing SG2-IMX390C-5200-GMSL2 camera"
++	depends on V4L_PLATFORM_DRIVERS && OF && VIDEO_DEV && GPIOLIB
++	select MEDIA_CONTROLLER
++	select V4L2_FWNODE
++	select VIDEO_V4L2_SUBDEV_API
++	help
++	  Enable the fixed 1080p30 YUV422 output of the SG2-IMX390C-5200-GMSL2.
++	  The camera firmware handles the IMX390 sensor and GW5200 ISP.
++	  Connect the enable and trigger lines to GPIO outputs.
++	  To build the sg2-imx390c-5200-gmsl2 module, choose M.
++
+ # Platform drivers - Please keep it alphabetically sorted
+ source "drivers/media/platform/allegro-dvt/Kconfig"
+ source "drivers/media/platform/amd/Kconfig"
+diff --git a/drivers/media/platform/Makefile b/drivers/media/platform/Makefile
+index d47c47d..fa22c43 100644
+--- a/drivers/media/platform/Makefile
++++ b/drivers/media/platform/Makefile
+@@ -42,3 +42,4 @@ obj-y += xilinx/
+ # (e. g. LC_ALL=C sort Makefile)
+ obj-$(CONFIG_VIDEO_MEM2MEM_DEINTERLACE)	+= m2m-deinterlace.o
+ obj-$(CONFIG_VIDEO_MUX)			+= video-mux.o
++obj-$(CONFIG_VIDEO_SG2_IMX390C_5200_GMSL2)	+= sg2-imx390c-5200-gmsl2.o
+diff --git a/drivers/media/platform/sg2-imx390c-5200-gmsl2.c b/drivers/media/platform/sg2-imx390c-5200-gmsl2.c
+new file mode 100644
+index 0000000..80c0eea
+--- /dev/null
++++ b/drivers/media/platform/sg2-imx390c-5200-gmsl2.c
+@@ -0,0 +1,269 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* The SG2-IMX390C-5200-GMSL2 module runs its own ISP firmware. Only the MFPs are exposed. */
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/refcount.h>
++#include <media/mipi-csi2.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++#define SG2_IMX390C_5200_GMSL2_WIDTH	1920
++#define SG2_IMX390C_5200_GMSL2_HEIGHT	1080
++
++struct sg2_imx390c_5200_gmsl2 {
++	struct v4l2_subdev sd;
++	refcount_t refs;
++	struct media_pad pad;
++	struct gpio_desc *enable;
++	struct gpio_desc *trigger;
++	u32 vc;
++};
++
++static inline struct sg2_imx390c_5200_gmsl2 *to_sg2_imx390c_5200_gmsl2(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct sg2_imx390c_5200_gmsl2, sd);
++}
++
++static int sg2_imx390c_5200_gmsl2_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++					 u32 pad, u64 streams)
++{
++	struct sg2_imx390c_5200_gmsl2 *camera = to_sg2_imx390c_5200_gmsl2(sd);
++	int ret;
++
++	/* Follow the vendor ISP startup sequence. */
++	ret = gpiod_direction_output(camera->enable, 1);
++	if (ret)
++		return ret;
++
++	msleep(300);
++	ret = gpiod_direction_output(camera->trigger, 0);
++	if (ret)
++		goto disable_isp;
++
++	msleep(300);
++	ret = gpiod_set_value_cansleep(camera->trigger, 1);
++	if (ret)
++		goto disable_isp;
++
++	msleep(300);
++	return 0;
++
++disable_isp:
++	if (gpiod_set_value_cansleep(camera->enable, 0))
++		dev_warn(sd->dev, "Failed to disable ISP after trigger error\n");
++	return ret;
++}
++
++static int sg2_imx390c_5200_gmsl2_disable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++					  u32 pad, u64 streams)
++{
++	/* The receiver gates CSI-2. Keep the ISP powered for the next trigger. */
++	return 0;
++}
++
++static int sg2_imx390c_5200_gmsl2_get_frame_desc(struct v4l2_subdev *sd,
++						 unsigned int pad,
++						 struct v4l2_mbus_frame_desc *fd)
++{
++	struct sg2_imx390c_5200_gmsl2 *camera = to_sg2_imx390c_5200_gmsl2(sd);
++
++	fd->type = V4L2_MBUS_FRAME_DESC_TYPE_CSI2;
++	fd->num_entries = 1;
++	fd->entry[0].pixelcode = MEDIA_BUS_FMT_UYVY8_1X16;
++	fd->entry[0].bus.csi2.vc = camera->vc;
++	fd->entry[0].bus.csi2.dt = MIPI_CSI2_DT_YUV422_8B;
++	return 0;
++}
++
++static int sg2_imx390c_5200_gmsl2_init_state(struct v4l2_subdev *sd,
++					     struct v4l2_subdev_state *state)
++{
++	struct v4l2_mbus_framefmt *fmt = v4l2_subdev_state_get_format(state, 0);
++
++	fmt->code = MEDIA_BUS_FMT_UYVY8_1X16;
++	fmt->width = SG2_IMX390C_5200_GMSL2_WIDTH;
++	fmt->height = SG2_IMX390C_5200_GMSL2_HEIGHT;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_REC709;
++	return 0;
++}
++
++static int sg2_imx390c_5200_gmsl2_enum_code(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++					    struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++	code->code = MEDIA_BUS_FMT_UYVY8_1X16;
++	return 0;
++}
++
++static int sg2_imx390c_5200_gmsl2_enum_size(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++					    struct v4l2_subdev_frame_size_enum *size)
++{
++	if (size->index || size->code != MEDIA_BUS_FMT_UYVY8_1X16)
++		return -EINVAL;
++	size->min_width = SG2_IMX390C_5200_GMSL2_WIDTH;
++	size->max_width = size->min_width;
++	size->min_height = SG2_IMX390C_5200_GMSL2_HEIGHT;
++	size->max_height = size->min_height;
++	return 0;
++}
++
++static int sg2_imx390c_5200_gmsl2_get_frame_interval(struct v4l2_subdev *sd,
++						     struct v4l2_subdev_state *state,
++						     struct v4l2_subdev_frame_interval *fi)
++{
++	fi->interval = (struct v4l2_fract){ 1, 30 };
++	return 0;
++}
++
++static const struct v4l2_subdev_video_ops sg2_imx390c_5200_gmsl2_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops sg2_imx390c_5200_gmsl2_pad_ops = {
++	.enum_mbus_code = sg2_imx390c_5200_gmsl2_enum_code,
++	.enum_frame_size = sg2_imx390c_5200_gmsl2_enum_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = v4l2_subdev_get_fmt,
++	.get_frame_interval = sg2_imx390c_5200_gmsl2_get_frame_interval,
++	.get_frame_desc = sg2_imx390c_5200_gmsl2_get_frame_desc,
++	.enable_streams = sg2_imx390c_5200_gmsl2_enable,
++	.disable_streams = sg2_imx390c_5200_gmsl2_disable,
++};
++
++static const struct v4l2_subdev_ops sg2_imx390c_5200_gmsl2_ops = {
++	.video = &sg2_imx390c_5200_gmsl2_video_ops,
++	.pad = &sg2_imx390c_5200_gmsl2_pad_ops,
++};
++
++/* The driver and the registered subdevice each hold one reference. */
++static void sg2_imx390c_5200_gmsl2_put(void *data)
++{
++	struct sg2_imx390c_5200_gmsl2 *camera = data;
++
++	if (!refcount_dec_and_test(&camera->refs))
++		return;
++
++	v4l2_subdev_cleanup(&camera->sd);
++	media_entity_cleanup(&camera->sd.entity);
++	kfree(camera);
++}
++
++static int sg2_imx390c_5200_gmsl2_registered(struct v4l2_subdev *sd)
++{
++	struct sg2_imx390c_5200_gmsl2 *camera = to_sg2_imx390c_5200_gmsl2(sd);
++
++	/* Do not reuse a node still open after its previous unbind. */
++	if (refcount_read(&camera->refs) != 1)
++		return -EBUSY;
++
++	refcount_inc(&camera->refs);
++	return 0;
++}
++
++static void sg2_imx390c_5200_gmsl2_release(struct v4l2_subdev *sd)
++{
++	sg2_imx390c_5200_gmsl2_put(to_sg2_imx390c_5200_gmsl2(sd));
++}
++
++static const struct v4l2_subdev_internal_ops sg2_imx390c_5200_gmsl2_internal_ops = {
++	.init_state = sg2_imx390c_5200_gmsl2_init_state,
++	.registered = sg2_imx390c_5200_gmsl2_registered,
++	.release = sg2_imx390c_5200_gmsl2_release,
++};
++
++static int sg2_imx390c_5200_gmsl2_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct fwnode_handle *ep __free(fwnode_handle) =
++		fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0, 0);
++	static const u8 lanes[] = { 1, 2, 3, 4 };
++	struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
++	struct v4l2_mbus_config_mipi_csi2 *bus = &vep.bus.mipi_csi2;
++	struct sg2_imx390c_5200_gmsl2 *camera;
++	const char *name;
++	struct v4l2_subdev *sd;
++	int ret;
++
++	camera = kzalloc_obj(*camera);
++	if (!camera)
++		return -ENOMEM;
++
++	refcount_set(&camera->refs, 1);
++	ret = devm_add_action_or_reset(dev, sg2_imx390c_5200_gmsl2_put, camera);
++	if (ret)
++		return ret;
++
++	if (!ep || v4l2_fwnode_endpoint_parse(ep, &vep) ||
++	    bus->num_data_lanes != ARRAY_SIZE(lanes) || bus->clock_lane ||
++	    memcmp(bus->data_lanes, lanes, sizeof(lanes)))
++		return dev_err_probe(dev, -EINVAL, "Invalid CSI-2 endpoint\n");
++
++	if (fwnode_property_present(ep, "sensing,vc-id") &&
++	    (fwnode_property_count_u32(ep, "sensing,vc-id") != 1 ||
++	     fwnode_property_read_u32(ep, "sensing,vc-id", &camera->vc) ||
++	     camera->vc > 3))
++		return dev_err_probe(dev, -EINVAL, "Invalid CSI-2 virtual channel\n");
++
++	/* The GMSL link must be active before the first GPIO transaction. */
++	camera->enable = devm_gpiod_get(dev, "enable", GPIOD_ASIS);
++	if (IS_ERR(camera->enable))
++		return dev_err_probe(dev, PTR_ERR(camera->enable),
++				     "Cannot acquire ISP enable GPIO\n");
++	camera->trigger = devm_gpiod_get(dev, "trigger", GPIOD_ASIS);
++	if (IS_ERR(camera->trigger))
++		return dev_err_probe(dev, PTR_ERR(camera->trigger),
++				     "Cannot acquire ISP trigger GPIO\n");
++
++	sd = &camera->sd;
++	v4l2_subdev_init(sd, &sg2_imx390c_5200_gmsl2_ops);
++	sd->dev = dev;
++	sd->owner = THIS_MODULE;
++	sd->internal_ops = &sg2_imx390c_5200_gmsl2_internal_ops;
++	sd->flags = V4L2_SUBDEV_FL_HAS_DEVNODE;
++	sd->entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	if (device_property_read_string(dev, "label", &name))
++		name = dev_name(dev);
++	snprintf(sd->name, sizeof(sd->name), "sg2-imx390c-5200-gmsl2 %s", name);
++	platform_set_drvdata(pdev, sd);
++
++	camera->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&sd->entity, 1, &camera->pad);
++	if (ret)
++		return ret;
++	ret = v4l2_subdev_init_finalize(sd);
++	if (ret)
++		return ret;
++
++	return v4l2_async_register_subdev(sd);
++}
++
++static void sg2_imx390c_5200_gmsl2_remove(struct platform_device *pdev)
++{
++	struct v4l2_subdev *sd = platform_get_drvdata(pdev);
++
++	v4l2_async_unregister_subdev(sd);
++}
++
++static const struct of_device_id sg2_imx390c_5200_gmsl2_match[] = {
++	{ .compatible = "sensing,sg2-imx390c-5200-gmsl2" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, sg2_imx390c_5200_gmsl2_match);
++
++static struct platform_driver sg2_imx390c_5200_gmsl2_driver = {
++	.driver = {
++		.name = "sg2-imx390c-5200-gmsl2",
++		.of_match_table = sg2_imx390c_5200_gmsl2_match,
++	},
++	.probe = sg2_imx390c_5200_gmsl2_probe,
++	.remove = sg2_imx390c_5200_gmsl2_remove,
++};
++module_platform_driver(sg2_imx390c_5200_gmsl2_driver);
++
++MODULE_DESCRIPTION("Sensing SG2-IMX390C-5200-GMSL2 camera");
++MODULE_LICENSE("GPL");

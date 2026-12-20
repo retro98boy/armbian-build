@@ -1,0 +1,337 @@
+From 7e15b304ab0e531ed85c4d1b8652d76d9bdb29ad Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: i2c: add the MAX9296A GMSL2 deserializer
+
+Wait for link A before accessing the remote serializer.
+Map YUV422 and frame markers to the same CSI-2 virtual channel.
+---
+ drivers/media/i2c/Kconfig         |  10 ++
+ drivers/media/i2c/Makefile        |   1 +
+ drivers/media/i2c/maxim_max9296.c | 284 ++++++++++++++++++++++++++++++
+ 3 files changed, 295 insertions(+)
+ create mode 100644 drivers/media/i2c/maxim_max9296.c
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index fdeca5d..fefd7cc 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -1784,6 +1784,16 @@ config VIDEO_MAXIM_MAX929X_LIB
+ 	select V4L2_FWNODE
+ 	select VIDEO_V4L2_SUBDEV_API
+ 
++config VIDEO_MAXIM_MAX9296
++	tristate "Maxim MAX9296A GMSL2 deserializer"
++	depends on OF && I2C && VIDEO_DEV && REGULATOR
++	select VIDEO_MAXIM_MAX929X_LIB
++	help
++	  Receive one GMSL2 stream on link A and remap its CSI-2 VC.
++	  Map frame markers together with YUV422 video.
++	  The output uses four D-PHY lanes at 1500 Mbit/s per lane.
++	  To build the maxim_max9296 module, choose M.
++
+ config VIDEO_MAX96714
+ 	tristate "Maxim MAX96714 GMSL2 deserializer"
+ 	depends on OF && I2C && VIDEO_DEV
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index a8db66c..94d9675 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -75,6 +75,7 @@ obj-$(CONFIG_VIDEO_MAX9286) += max9286.o
+ obj-$(CONFIG_VIDEO_MAX96714) += max96714.o
+ obj-$(CONFIG_VIDEO_MAX96717) += max96717.o
+ obj-$(CONFIG_VIDEO_MAXIM_MAX929X_LIB) += maxim_max929x.o
++obj-$(CONFIG_VIDEO_MAXIM_MAX9296) += maxim_max9296.o
+ obj-$(CONFIG_VIDEO_ML86V7667) += ml86v7667.o
+ obj-$(CONFIG_VIDEO_MSP3400) += msp3400.o
+ obj-$(CONFIG_VIDEO_MT9M001) += mt9m001.o
+diff --git a/drivers/media/i2c/maxim_max9296.c b/drivers/media/i2c/maxim_max9296.c
+new file mode 100644
+index 0000000..bf66f89
+--- /dev/null
++++ b/drivers/media/i2c/maxim_max9296.c
+@@ -0,0 +1,284 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* MAX9296A: GMSL2 link A, pipe Z, four-lane CSI-2 output A. */
++#include <linux/delay.h>
++#include <linux/regulator/consumer.h>
++
++#include "maxim_max929x.h"
++
++#define MAXIM_MAX9296_LINK_FREQ_HZ	750000000
++#define MAXIM_MAX9296_DPHY_1500_MBPS	0x2f
++#define MAXIM_MAX9296_DEVICE_ID		0x94
++#define MAXIM_MAX9296_REG_CTRL		0x0010
++#define MAXIM_MAX9296_REG_CTRL3		0x0013
++#define MAXIM_MAX9296_LOCKED		BIT(3)
++#define MAXIM_MAX9296_REG_RX_Z		0x0052
++#define MAXIM_MAX9296_REG_PIPE_Z_STATUS	0x021c
++#define MAXIM_MAX9296_VIDEO_LOCK	BIT(0)
++#define MAXIM_MAX9296_REG_CSI		0x0313
++#define MAXIM_MAX9296_CSI_ENABLE	BIT(1)
++#define MAXIM_MAX9296_REG_MAP_SRC(i)	(0x048d + 2 * (i))
++#define MAXIM_MAX9296_REG_MAP_DST(i)	(0x048e + 2 * (i))
++#define MAXIM_MAX9296_REG_PHY_MODE	0x0330
++#define MAXIM_MAX9296_REG_PHY_ENABLE	0x0332
++#define MAXIM_MAX9296_REG_LANE_MAP_A	0x0333
++#define MAXIM_MAX9296_REG_LANE_MAP_B	0x0334
++#define MAXIM_MAX9296_REG_PHY_LANES(i)	(0x040a + 0x40 * (i))
++#define MAXIM_MAX9296_REG_PHY_RATE(i)	(0x031d + 3 * (i))
++#define MAXIM_MAX9296_REG_MAP_ENABLE	0x048b
++#define MAXIM_MAX9296_REG_MAP_PHY	0x04ad
++
++struct maxim_max9296 {
++	struct maxim_max929x bridge;
++	struct v4l2_ctrl_handler ctrls;
++	u32 output_vc;
++	s64 link_freq;
++};
++
++static struct maxim_max9296 *to_maxim_max9296(struct v4l2_subdev *sd)
++{
++	return container_of(to_maxim_max929x(sd), struct maxim_max9296, bridge);
++}
++
++static int maxim_max9296_reset_link(struct maxim_max9296 *des)
++{
++	struct regmap *map = des->bridge.map;
++	unsigned int status;
++	int ret;
++
++	ret = regmap_write(map, MAXIM_MAX9296_REG_CTRL, 0x31);
++	if (ret)
++		return ret;
++
++	/* Allow the one-shot reset to start before checking the lock bit. */
++	usleep_range(10000, 12000);
++	ret = regmap_read_poll_timeout(map, MAXIM_MAX9296_REG_CTRL3, status,
++				       status & MAXIM_MAX9296_LOCKED, 10000, 500000);
++	if (ret == -ETIMEDOUT)
++		dev_err_ratelimited(des->bridge.sd.dev, "GMSL link A did not lock\n");
++
++	return ret;
++}
++
++static int maxim_max9296_get_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
++					struct v4l2_mbus_frame_desc *fd)
++{
++	struct maxim_max9296 *des = to_maxim_max9296(sd);
++	int ret;
++
++	ret = maxim_max929x_get_upstream_frame_desc(sd, pad, fd);
++	if (ret)
++		return ret;
++
++	fd->entry[0].bus.csi2.vc = des->output_vc;
++	return 0;
++}
++
++static int maxim_max9296_configure_pipe_z(struct maxim_max9296 *des, u8 input_vc)
++{
++	static const struct reg_sequence csi_config[] = {
++		/* Use two four-lane ports. Port A uses PHY 1 as master. */
++		{ MAXIM_MAX9296_REG_PHY_MODE, 0x04 },
++		{ MAXIM_MAX9296_REG_LANE_MAP_A, 0x4e },
++		{ MAXIM_MAX9296_REG_LANE_MAP_B, 0x4e },
++		{ MAXIM_MAX9296_REG_PHY_LANES(1), 0xc0 },
++		{ MAXIM_MAX9296_REG_PHY_LANES(2), 0xc0 },
++		/* DDR at 750 MHz gives 1500 Mbit/s per lane. */
++		{ MAXIM_MAX9296_REG_PHY_RATE(1), MAXIM_MAX9296_DPHY_1500_MBPS },
++		{ MAXIM_MAX9296_REG_PHY_RATE(2), MAXIM_MAX9296_DPHY_1500_MBPS },
++		{ MAXIM_MAX9296_REG_PHY_ENABLE, 0xf0 },
++		/* Route all three pipe Z mappings to PHY 1. */
++		{ MAXIM_MAX9296_REG_MAP_ENABLE, 0x07 },
++		{ MAXIM_MAX9296_REG_MAP_PHY, 0x15 },
++	};
++	static const u8 data_types[] = {
++		MIPI_CSI2_DT_YUV422_8B, MIPI_CSI2_DT_FS, MIPI_CSI2_DT_FE,
++	};
++	struct regmap *map = des->bridge.map;
++	int i, ret;
++
++	ret = regmap_multi_reg_write(map, csi_config, ARRAY_SIZE(csi_config));
++	if (ret)
++		return ret;
++	ret = regmap_update_bits(map, MAXIM_MAX9296_REG_RX_Z, GENMASK(1, 0),
++				 des->bridge.stream_id);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < ARRAY_SIZE(data_types); i++) {
++		ret = regmap_write(map, MAXIM_MAX9296_REG_MAP_SRC(i),
++				   input_vc << 6 | data_types[i]);
++		if (ret)
++			return ret;
++		ret = regmap_write(map, MAXIM_MAX9296_REG_MAP_DST(i),
++				   des->output_vc << 6 | data_types[i]);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
++static int maxim_max9296_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				u32 pad, u64 streams)
++{
++	struct maxim_max9296 *des = to_maxim_max9296(sd);
++	struct regmap *map = des->bridge.map;
++	struct v4l2_mbus_frame_desc fd;
++	unsigned int status;
++	int ret;
++
++	ret = maxim_max929x_get_upstream_frame_desc(sd, pad, &fd);
++	if (ret)
++		return ret;
++	ret = regmap_write(map, MAXIM_MAX9296_REG_CSI, 0);
++	if (ret)
++		return ret;
++	ret = maxim_max9296_reset_link(des);
++	if (ret)
++		return ret;
++	ret = maxim_max9296_configure_pipe_z(des, fd.entry[0].bus.csi2.vc);
++	if (ret)
++		return ret;
++	ret = maxim_max929x_set_upstream_stream(&des->bridge, true);
++	if (ret)
++		return ret;
++
++	ret = maxim_max9296_reset_link(des);
++	if (!ret)
++		ret = regmap_write(map, MAXIM_MAX9296_REG_CSI,
++				   MAXIM_MAX9296_CSI_ENABLE);
++	if (!ret) {
++		ret = regmap_read_poll_timeout(map, MAXIM_MAX9296_REG_PIPE_Z_STATUS,
++					       status,
++					       status & MAXIM_MAX9296_VIDEO_LOCK,
++					       20000, 2000000);
++		if (ret == -ETIMEDOUT)
++			dev_err(sd->dev, "Video pipe Z did not lock\n");
++	}
++	if (ret) {
++		regmap_write(map, MAXIM_MAX9296_REG_CSI, 0);
++		maxim_max929x_set_upstream_stream(&des->bridge, false);
++	}
++	return ret;
++}
++
++static int maxim_max9296_disable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				 u32 pad, u64 streams)
++{
++	struct maxim_max929x *bridge = to_maxim_max929x(sd);
++	int ret;
++
++	/* Release the stream even on I/O failure. Enable always gates CSI first. */
++	ret = regmap_write(bridge->map, MAXIM_MAX9296_REG_CSI, 0);
++	if (ret)
++		dev_warn(sd->dev, "Failed to gate CSI output: %d\n", ret);
++
++	ret = maxim_max929x_set_upstream_stream(bridge, false);
++	if (ret)
++		dev_warn(sd->dev, "Failed to stop the upstream stream: %d\n", ret);
++
++	return 0;
++}
++
++static const struct v4l2_subdev_pad_ops maxim_max9296_pad_ops = {
++	.get_fmt = maxim_max929x_get_fmt,
++	.set_fmt = maxim_max929x_get_fmt,
++	.get_frame_desc = maxim_max9296_get_frame_desc,
++	.enable_streams = maxim_max9296_enable,
++	.disable_streams = maxim_max9296_disable,
++};
++
++static const struct v4l2_subdev_ops maxim_max9296_ops = {
++	.video = &maxim_max929x_video_ops,
++	.pad = &maxim_max9296_pad_ops,
++};
++
++static int maxim_max9296_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct fwnode_handle *sink __free(fwnode_handle) =
++		fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0, 0);
++	struct fwnode_handle *source __free(fwnode_handle) =
++		fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 1, 0, 0);
++	struct fwnode_handle *serializer_ep __free(fwnode_handle) =
++		sink ? fwnode_graph_get_remote_endpoint(sink) : NULL;
++	static const char * const supplies[] = { "vdd", "vddio", "poc" };
++	struct v4l2_ctrl *ctrl;
++	struct maxim_max9296 *des;
++	unsigned int id;
++	u64 link_freq, pixel_rate;
++	int i, ret;
++
++	/* The shared release callback frees the enclosing allocation. */
++	static_assert(offsetof(struct maxim_max9296, bridge) == 0);
++	des = kzalloc_obj(*des);
++	if (!des)
++		return -ENOMEM;
++
++	ret = maxim_max929x_init(&des->bridge, dev, serializer_ep, source);
++	if (ret)
++		return ret;
++
++	if (maxim_max929x_read_u32(source, "maxim,output-vc", &des->output_vc, 0) ||
++	    des->output_vc > 3 ||
++	    fwnode_property_count_u64(source, "link-frequencies") != 1 ||
++	    fwnode_property_read_u64(source, "link-frequencies", &link_freq) ||
++	    link_freq != MAXIM_MAX9296_LINK_FREQ_HZ)
++		return dev_err_probe(dev, -EINVAL, "Invalid output VC or link frequency\n");
++
++	for (i = 0; i < ARRAY_SIZE(supplies); i++) {
++		ret = devm_regulator_get_enable(dev, supplies[i]);
++		if (ret)
++			return dev_err_probe(dev, ret, "Cannot enable %s\n", supplies[i]);
++	}
++
++	des->bridge.map = devm_regmap_init_i2c(client, &maxim_max929x_regmap);
++	if (IS_ERR(des->bridge.map))
++		return PTR_ERR(des->bridge.map);
++
++	ret = regmap_read(des->bridge.map, MAXIM_MAX929X_REG_DEVICE_ID, &id);
++	if (ret)
++		return dev_err_probe(dev, ret, "Cannot read MAX9296A ID\n");
++	if (id != MAXIM_MAX9296_DEVICE_ID)
++		return dev_err_probe(dev, -ENODEV, "Unexpected deserializer ID %#x\n", id);
++
++	v4l2_i2c_subdev_init(&des->bridge.sd, client, &maxim_max9296_ops);
++	des->link_freq = link_freq;
++	v4l2_ctrl_handler_init(&des->ctrls, 2);
++	ctrl = v4l2_ctrl_new_int_menu(&des->ctrls, NULL, V4L2_CID_LINK_FREQ,
++				      0, 0, &des->link_freq);
++	if (ctrl)
++		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++	/* Four DDR lanes carry 16 bits per UYVY pixel. */
++	pixel_rate = link_freq * 2 * 4 / 16;
++	v4l2_ctrl_new_std(&des->ctrls, NULL, V4L2_CID_PIXEL_RATE,
++			  pixel_rate, pixel_rate, 1, pixel_rate);
++	des->bridge.sd.ctrl_handler = &des->ctrls;
++	return des->ctrls.error ?: maxim_max929x_register(&des->bridge, sink);
++}
++
++static void maxim_max9296_remove(struct i2c_client *client)
++{
++	struct maxim_max9296 *des = to_maxim_max9296(i2c_get_clientdata(client));
++
++	maxim_max929x_unregister(&des->bridge);
++	regmap_write(des->bridge.map, MAXIM_MAX9296_REG_CSI, 0);
++}
++
++static const struct of_device_id maxim_max9296_match[] = {
++	{ .compatible = "maxim,max9296a" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, maxim_max9296_match);
++
++static struct i2c_driver maxim_max9296_driver = {
++	.driver = {
++		.name = "maxim_max9296",
++		.of_match_table = maxim_max9296_match,
++	},
++	.probe = maxim_max9296_probe,
++	.remove = maxim_max9296_remove,
++};
++module_i2c_driver(maxim_max9296_driver);
++
++MODULE_DESCRIPTION("MAX9296A GMSL2 deserializer");
++MODULE_LICENSE("GPL");

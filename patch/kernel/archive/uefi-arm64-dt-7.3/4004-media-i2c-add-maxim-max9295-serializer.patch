@@ -1,0 +1,287 @@
+From 39f3212207c8d7613e128ec996884ea1b41da16c Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: i2c: add the MAX9295A GMSL2 serializer
+
+Forward CSI-2 port B through pipe Z.
+Set an alias only if it differs from the factory address.
+Let the board reserve unused GPIO outputs.
+---
+ drivers/media/i2c/Kconfig         |  10 ++
+ drivers/media/i2c/Makefile        |   1 +
+ drivers/media/i2c/maxim_max9295.c | 233 ++++++++++++++++++++++++++++++
+ 3 files changed, 244 insertions(+)
+ create mode 100644 drivers/media/i2c/maxim_max9295.c
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index fefd7cc..a023a99 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -1784,6 +1784,16 @@ config VIDEO_MAXIM_MAX929X_LIB
+ 	select V4L2_FWNODE
+ 	select VIDEO_V4L2_SUBDEV_API
+ 
++config VIDEO_MAXIM_MAX9295
++	tristate "Maxim MAX9295A GMSL2 serializer"
++	depends on OF && I2C && VIDEO_DEV && GPIOLIB
++	select VIDEO_MAXIM_MAX929X_LIB
++	help
++	  Forward one four-lane CSI-2 input on port B through pipe Z.
++	  Assign the serializer alias at stream start.
++	  Reserve unused GPIO outputs in the device tree.
++	  To build the maxim_max9295 module, choose M.
++
+ config VIDEO_MAXIM_MAX9296
+ 	tristate "Maxim MAX9296A GMSL2 deserializer"
+ 	depends on OF && I2C && VIDEO_DEV && REGULATOR
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index 94d9675..a48287c 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -75,6 +75,7 @@ obj-$(CONFIG_VIDEO_MAX9286) += max9286.o
+ obj-$(CONFIG_VIDEO_MAX96714) += max96714.o
+ obj-$(CONFIG_VIDEO_MAX96717) += max96717.o
+ obj-$(CONFIG_VIDEO_MAXIM_MAX929X_LIB) += maxim_max929x.o
++obj-$(CONFIG_VIDEO_MAXIM_MAX9295) += maxim_max9295.o
+ obj-$(CONFIG_VIDEO_MAXIM_MAX9296) += maxim_max9296.o
+ obj-$(CONFIG_VIDEO_ML86V7667) += ml86v7667.o
+ obj-$(CONFIG_VIDEO_MSP3400) += msp3400.o
+diff --git a/drivers/media/i2c/maxim_max9295.c b/drivers/media/i2c/maxim_max9295.c
+new file mode 100644
+index 0000000..ea33eca
+--- /dev/null
++++ b/drivers/media/i2c/maxim_max9295.c
+@@ -0,0 +1,233 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* MAX9295A: CSI-2 port B to GMSL2 pipe Z. */
++#include <linux/gpio/driver.h>
++
++#include "maxim_max929x.h"
++
++#define MAXIM_MAX9295_DEVICE_ID		0x91
++#define MAXIM_MAX9295_REG_ADDR		0x0000
++#define MAXIM_MAX9295_REG_TX_ID(pipe)	(0x0053 + 4 * (pipe))
++#define MAXIM_MAX9295_PIPE_Z_INDEX	2
++#define MAXIM_MAX9295_REG_PIPE_Z_VC_LO	0x030d
++#define MAXIM_MAX9295_REG_MFP(pin)	(0x02be + 3 * (pin))
++#define MAXIM_MAX9295_OUT_HIGH		BIT(4)
++#define MAXIM_MAX9295_REG_CSI_MODE	0x0330
++#define MAXIM_MAX9295_REG_LANE_MAP_0	0x0332
++#define MAXIM_MAX9295_REG_LANE_MAP_1	0x0333
++#define MAXIM_MAX9295_REG_LANE_COUNT	0x0331
++#define MAXIM_MAX9295_REG_PORT_SELECT	0x0308
++#define MAXIM_MAX9295_REG_PIPE_START	0x0311
++#define MAXIM_MAX9295_REG_PIPE_Z_VC_HI	0x030e
++#define MAXIM_MAX9295_REG_PIPE_DT(i)	(0x0314 + 2 * (i))
++#define MAXIM_MAX9295_REG_VIDEO_TX	0x0002
++
++struct maxim_max9295 {
++	struct maxim_max929x bridge;
++	struct regmap *factory_map;
++	struct gpio_chip gpio;
++	u8 alias_addr;
++};
++
++static struct maxim_max9295 *to_maxim_max9295(struct v4l2_subdev *sd)
++{
++	return container_of(to_maxim_max929x(sd), struct maxim_max9295, bridge);
++}
++
++static int maxim_max9295_gpio_set(struct gpio_chip *gc, unsigned int offset, int value)
++{
++	struct maxim_max9295 *ser = gpiochip_get_data(gc);
++
++	return regmap_write(ser->bridge.map, MAXIM_MAX9295_REG_MFP(offset),
++			    value ? MAXIM_MAX9295_OUT_HIGH : 0);
++}
++
++static int maxim_max9295_set_alias(struct maxim_max9295 *ser)
++{
++	unsigned int id;
++	int ret;
++
++	/* The serializer may retain its alias across a warm reboot. */
++	ret = regmap_read(ser->bridge.map, MAXIM_MAX929X_REG_DEVICE_ID, &id);
++	if (!ret)
++		return id == MAXIM_MAX9295_DEVICE_ID ? 0 : -ENODEV;
++
++	if (!ser->factory_map)
++		return ret;
++
++	ret = regmap_read(ser->factory_map, MAXIM_MAX929X_REG_DEVICE_ID, &id);
++	if (ret || id != MAXIM_MAX9295_DEVICE_ID)
++		return ret ?: -ENODEV;
++
++	ret = regmap_write(ser->factory_map, MAXIM_MAX9295_REG_ADDR, ser->alias_addr << 1);
++	if (ret)
++		return ret;
++
++	ret = regmap_read(ser->bridge.map, MAXIM_MAX929X_REG_DEVICE_ID, &id);
++	return ret ?: (id == MAXIM_MAX9295_DEVICE_ID ? 0 : -ENODEV);
++}
++
++static int maxim_max9295_enable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				u32 pad, u64 streams)
++{
++	struct maxim_max9295 *ser = to_maxim_max9295(sd);
++	struct regmap *map = ser->bridge.map;
++	struct v4l2_mbus_frame_desc fd;
++	static const struct reg_sequence serializer_config[] = {
++		/* Configure four CSI-2 lanes on port B. */
++		{ MAXIM_MAX9295_REG_CSI_MODE, 0x00 },
++		{ MAXIM_MAX9295_REG_LANE_MAP_0, 0xee },
++		{ MAXIM_MAX9295_REG_LANE_MAP_1, 0xe4 },
++		{ MAXIM_MAX9295_REG_LANE_COUNT, 0x33 },
++		/* Route port B to the video pipes. */
++		{ MAXIM_MAX9295_REG_PORT_SELECT, 0x7f },
++		{ MAXIM_MAX9295_REG_PIPE_START, 0xf0 },
++		/* Pipe Z accepts YUV422 on the selected VC. */
++		{ MAXIM_MAX9295_REG_PIPE_Z_VC_HI, 0 },
++		{ MAXIM_MAX9295_REG_PIPE_DT(0), 0x62 },
++		{ MAXIM_MAX9295_REG_PIPE_DT(1), 0x62 },
++		{ MAXIM_MAX9295_REG_PIPE_DT(2), BIT(6) | MIPI_CSI2_DT_YUV422_8B },
++		{ MAXIM_MAX9295_REG_PIPE_DT(3), 0x62 },
++		{ MAXIM_MAX9295_REG_VIDEO_TX, 0xf3 },
++	};
++	unsigned int i;
++	int ret;
++
++	ret = maxim_max929x_get_upstream_frame_desc(sd, pad, &fd);
++	if (ret)
++		return ret;
++
++	ret = maxim_max9295_set_alias(ser);
++	if (ret) {
++		if (ret == -ENODEV)
++			dev_err(sd->dev, "Unexpected serializer ID\n");
++		else
++			dev_err_ratelimited(sd->dev, "Cannot address MAX9295A (%d)\n", ret);
++		return ret;
++	}
++
++	ret = regmap_write(map, MAXIM_MAX9295_REG_PIPE_Z_VC_LO, BIT(fd.entry[0].bus.csi2.vc));
++	if (ret)
++		return ret;
++
++	/* Swap IDs to keep every transmitter unique, including after a reboot. */
++	for (i = 0; i < 4; i++) {
++		u32 id = i;
++
++		if (i == MAXIM_MAX9295_PIPE_Z_INDEX)
++			id = ser->bridge.stream_id;
++		else if (i == ser->bridge.stream_id)
++			id = MAXIM_MAX9295_PIPE_Z_INDEX;
++
++		ret = regmap_update_bits(map, MAXIM_MAX9295_REG_TX_ID(i),
++					 GENMASK(1, 0), id);
++		if (ret)
++			return ret;
++	}
++
++	ret = regmap_multi_reg_write(map, serializer_config, ARRAY_SIZE(serializer_config));
++	if (ret)
++		return ret;
++
++	return maxim_max929x_set_upstream_stream(&ser->bridge, true);
++}
++
++static int maxim_max9295_disable(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++				 u32 pad, u64 streams)
++{
++	return maxim_max929x_set_upstream_stream(to_maxim_max929x(sd), false);
++}
++
++static const struct v4l2_subdev_pad_ops maxim_max9295_pad_ops = {
++	.get_fmt = maxim_max929x_get_fmt,
++	.set_fmt = maxim_max929x_get_fmt,
++	.get_frame_desc = maxim_max929x_get_upstream_frame_desc,
++	.enable_streams = maxim_max9295_enable,
++	.disable_streams = maxim_max9295_disable,
++};
++
++static const struct v4l2_subdev_ops maxim_max9295_ops = {
++	.video = &maxim_max929x_video_ops,
++	.pad = &maxim_max9295_pad_ops,
++};
++
++static int maxim_max9295_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct fwnode_handle *sink __free(fwnode_handle) =
++		fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0, 0);
++	struct fwnode_handle *source __free(fwnode_handle) =
++		fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 1, 0, 0);
++	struct i2c_client *factory_client;
++	struct maxim_max9295 *ser;
++	u32 addr;
++	int ret;
++
++	/* The shared release callback frees the enclosing allocation. */
++	static_assert(offsetof(struct maxim_max9295, bridge) == 0);
++	ser = kzalloc_obj(*ser);
++	if (!ser)
++		return -ENOMEM;
++
++	ret = maxim_max929x_init(&ser->bridge, dev, source, sink);
++	if (ret)
++		return ret;
++
++	if (maxim_max929x_read_u32(dev_fwnode(dev), "maxim,default-address", &addr, 0x40) ||
++	    addr < 8 || addr > 0x77)
++		return dev_err_probe(dev, -EINVAL, "Invalid factory address\n");
++
++	ser->alias_addr = client->addr;
++	ser->bridge.map = devm_regmap_init_i2c(client, &maxim_max929x_regmap);
++	if (IS_ERR(ser->bridge.map))
++		return PTR_ERR(ser->bridge.map);
++
++	if (addr != client->addr) {
++		factory_client = devm_i2c_new_dummy_device(dev, client->adapter, addr);
++		if (IS_ERR(factory_client))
++			return PTR_ERR(factory_client);
++		ser->factory_map = devm_regmap_init_i2c(factory_client, &maxim_max929x_regmap);
++		if (IS_ERR(ser->factory_map))
++			return PTR_ERR(ser->factory_map);
++	}
++
++	ser->gpio = (struct gpio_chip) {
++		.label = dev_name(dev),
++		.parent = dev,
++		.owner = THIS_MODULE,
++		.base = -1,
++		.ngpio = 8,
++		.can_sleep = true,
++		.direction_output = maxim_max9295_gpio_set,
++		.set = maxim_max9295_gpio_set,
++	};
++	ret = devm_gpiochip_add_data(dev, &ser->gpio, ser);
++	if (ret)
++		return dev_err_probe(dev, ret, "Cannot register MFP outputs\n");
++
++	v4l2_i2c_subdev_init(&ser->bridge.sd, client, &maxim_max9295_ops);
++	return maxim_max929x_register(&ser->bridge, sink);
++}
++
++static void maxim_max9295_remove(struct i2c_client *client)
++{
++	maxim_max929x_unregister(to_maxim_max929x(i2c_get_clientdata(client)));
++}
++
++static const struct of_device_id maxim_max9295_match[] = {
++	{ .compatible = "maxim,max9295a" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, maxim_max9295_match);
++
++static struct i2c_driver maxim_max9295_driver = {
++	.driver = {
++		.name = "maxim_max9295",
++		.of_match_table = maxim_max9295_match,
++	},
++	.probe = maxim_max9295_probe,
++	.remove = maxim_max9295_remove,
++};
++module_i2c_driver(maxim_max9295_driver);
++
++MODULE_DESCRIPTION("MAX9295A GMSL2 serializer");
++MODULE_LICENSE("GPL");

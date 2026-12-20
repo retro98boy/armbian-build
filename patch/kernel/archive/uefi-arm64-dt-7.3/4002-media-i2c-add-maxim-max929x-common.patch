@@ -1,0 +1,398 @@
+From bbf361c4aa1a4b0ddfaf88b011bbb0eadb4c8b53 Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: i2c: add shared MAX929x bridge helpers
+
+Build one helper module for both drivers.
+Keep separate V4L2 state lock classes for nested format queries.
+Mirror the fixed UYVY format on both bridge pads.
+Read the GMSL stream ID from the serializer output.
+Keep the MAXIM prefix to avoid future upstream driver name conflicts.
+---
+ drivers/media/i2c/Kconfig         |   7 +
+ drivers/media/i2c/Makefile        |   1 +
+ drivers/media/i2c/maxim_max929x.c | 272 ++++++++++++++++++++++++++++++
+ drivers/media/i2c/maxim_max929x.h |  65 +++++++
+ 4 files changed, 345 insertions(+)
+ create mode 100644 drivers/media/i2c/maxim_max929x.c
+ create mode 100644 drivers/media/i2c/maxim_max929x.h
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 5c52007..fdeca5d 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -1777,6 +1777,13 @@ config VIDEO_DS90UB960
+ 	  Device driver for the Texas Instruments DS90UB954, DS90UB960
+ 	  FPD-Link III Deserializers and DS90UB9702 FPD-Link IV Deserializer.
+ 
++config VIDEO_MAXIM_MAX929X_LIB
++	tristate
++	select MEDIA_CONTROLLER
++	select REGMAP_I2C
++	select V4L2_FWNODE
++	select VIDEO_V4L2_SUBDEV_API
++
+ config VIDEO_MAX96714
+ 	tristate "Maxim MAX96714 GMSL2 deserializer"
+ 	depends on OF && I2C && VIDEO_DEV
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index d04bd57..a8db66c 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -74,6 +74,7 @@ obj-$(CONFIG_VIDEO_MAX9271_LIB) += max9271.o
+ obj-$(CONFIG_VIDEO_MAX9286) += max9286.o
+ obj-$(CONFIG_VIDEO_MAX96714) += max96714.o
+ obj-$(CONFIG_VIDEO_MAX96717) += max96717.o
++obj-$(CONFIG_VIDEO_MAXIM_MAX929X_LIB) += maxim_max929x.o
+ obj-$(CONFIG_VIDEO_ML86V7667) += ml86v7667.o
+ obj-$(CONFIG_VIDEO_MSP3400) += msp3400.o
+ obj-$(CONFIG_VIDEO_MT9M001) += mt9m001.o
+diff --git a/drivers/media/i2c/maxim_max929x.c b/drivers/media/i2c/maxim_max929x.c
+new file mode 100644
+index 0000000..5471fb5
+--- /dev/null
++++ b/drivers/media/i2c/maxim_max929x.c
+@@ -0,0 +1,272 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Shared MAX9295A and MAX9296A bridge operations. */
++#include "maxim_max929x.h"
++
++const struct regmap_config maxim_max929x_regmap = {
++	.reg_bits = 16,
++	.val_bits = 8,
++	.reg_format_endian = REGMAP_ENDIAN_BIG,
++};
++EXPORT_SYMBOL_GPL(maxim_max929x_regmap);
++
++/* The driver and the registered subdevice each hold one reference. */
++static void maxim_max929x_put(void *data)
++{
++	struct maxim_max929x *bridge = data;
++
++	if (!refcount_dec_and_test(&bridge->refs))
++		return;
++
++	v4l2_ctrl_handler_free(bridge->sd.ctrl_handler);
++	v4l2_subdev_cleanup(&bridge->sd);
++	media_entity_cleanup(&bridge->sd.entity);
++	kfree(bridge);
++}
++
++static int maxim_max929x_registered(struct v4l2_subdev *sd)
++{
++	struct maxim_max929x *bridge = to_maxim_max929x(sd);
++
++	/* Do not reuse a node still open after its previous unbind. */
++	if (refcount_read(&bridge->refs) != 1)
++		return -EBUSY;
++
++	refcount_inc(&bridge->refs);
++	return 0;
++}
++
++static void maxim_max929x_release(struct v4l2_subdev *sd)
++{
++	maxim_max929x_put(to_maxim_max929x(sd));
++}
++
++static const struct v4l2_subdev_internal_ops maxim_max929x_internal_ops = {
++	.registered = maxim_max929x_registered,
++	.release = maxim_max929x_release,
++};
++
++/* Each bridge transports one active V4L2 stream on a selectable GMSL ID. */
++int maxim_max929x_set_upstream_stream(struct maxim_max929x *bridge, bool enable)
++{
++	struct media_pad *pad = media_pad_remote_pad_first(&bridge->pads[MAXIM_MAX929X_SINK]);
++	struct v4l2_subdev *source;
++	int ret;
++
++	if (!pad)
++		return enable ? -ENOLINK : 0;
++
++	source = media_entity_to_v4l2_subdev(pad->entity);
++	if (enable) {
++		ret = v4l2_subdev_enable_streams(source, pad->index, BIT_ULL(0));
++	} else {
++		ret = v4l2_subdev_disable_streams(source, pad->index, BIT_ULL(0));
++		/* A replacement source has not started streaming yet. */
++		if (ret == -EALREADY)
++			return 0;
++	}
++
++	return ret == -ENOIOCTLCMD ? -EOPNOTSUPP : ret;
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_set_upstream_stream);
++
++/* Accept one UYVY stream and read its input VC from the source. */
++int maxim_max929x_get_upstream_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
++					  struct v4l2_mbus_frame_desc *fd)
++{
++	struct maxim_max929x *bridge = to_maxim_max929x(sd);
++	struct media_pad *src = media_pad_remote_pad_first(&bridge->pads[MAXIM_MAX929X_SINK]);
++	int ret;
++
++	if (!src)
++		return -ENOLINK;
++
++	ret = v4l2_subdev_call(media_entity_to_v4l2_subdev(src->entity), pad,
++			       get_frame_desc, src->index, fd);
++	if (ret)
++		return ret == -ENOIOCTLCMD ? -EOPNOTSUPP : ret;
++
++	if (fd->type != V4L2_MBUS_FRAME_DESC_TYPE_CSI2 || fd->num_entries != 1 ||
++	    fd->entry[0].pixelcode != MEDIA_BUS_FMT_UYVY8_1X16 ||
++	    fd->entry[0].bus.csi2.dt != MIPI_CSI2_DT_YUV422_8B ||
++	    fd->entry[0].bus.csi2.vc > 3)
++		return -EINVAL;
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_get_upstream_frame_desc);
++
++static int maxim_max929x_bound(struct v4l2_async_notifier *nf, struct v4l2_subdev *source,
++			       struct v4l2_async_connection *asc)
++{
++	struct media_entity *sink = &nf->sd->entity;
++	int pad;
++
++	pad = media_entity_get_fwnode_pad(&source->entity, asc->match.fwnode,
++					  MEDIA_PAD_FL_SOURCE);
++	if (pad < 0)
++		return pad;
++
++	return media_create_pad_link(&source->entity, pad, sink, MAXIM_MAX929X_SINK,
++				     MEDIA_LNK_FL_ENABLED | MEDIA_LNK_FL_IMMUTABLE);
++}
++
++static const struct v4l2_async_notifier_operations maxim_max929x_notify_ops = {
++	.bound = maxim_max929x_bound,
++};
++
++/*
++ * Neither pad converts pixels. TRY and ACTIVE report the same fixed
++ * input format. Do not change upstream state on a format request.
++ */
++int maxim_max929x_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++			  struct v4l2_subdev_format *fmt)
++{
++	struct maxim_max929x *bridge = to_maxim_max929x(sd);
++	struct media_pad *src = media_pad_remote_pad_first(&bridge->pads[MAXIM_MAX929X_SINK]);
++	struct v4l2_subdev_format input = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
++	int ret;
++
++	if (!src)
++		return -ENOLINK;
++
++	input.pad = src->index;
++	ret = v4l2_subdev_call_state_active(media_entity_to_v4l2_subdev(src->entity),
++					    pad, get_fmt, &input);
++	if (ret)
++		return ret;
++
++	if (input.format.code != MEDIA_BUS_FMT_UYVY8_1X16)
++		return -EINVAL;
++
++	fmt->format = input.format;
++	return 0;
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_get_fmt);
++
++static const struct media_entity_operations maxim_max929x_entity_ops = {
++	.get_fwnode_pad = v4l2_subdev_get_fwnode_pad_1_to_1,
++	/* The sink mirrors its source. Link validation would lock the source twice. */
++};
++
++const struct v4l2_subdev_video_ops maxim_max929x_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++EXPORT_SYMBOL_GPL(maxim_max929x_video_ops);
++
++int maxim_max929x_read_u32(struct fwnode_handle *node, const char *name,
++			   u32 *value, u32 fallback)
++{
++	if (!fwnode_property_present(node, name)) {
++		*value = fallback;
++		return 0;
++	}
++
++	if (fwnode_property_count_u32(node, name) != 1)
++		return -EINVAL;
++
++	return fwnode_property_read_u32(node, name, value);
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_read_u32);
++
++/* The serializer owns the GMSL stream ID. Pipe Z defaults to ID 2. */
++static int maxim_max929x_parse_stream_id(struct maxim_max929x *bridge,
++					 struct fwnode_handle *serializer_ep)
++{
++	if (!serializer_ep ||
++	    maxim_max929x_read_u32(serializer_ep, "maxim,stream-id", &bridge->stream_id, 2) ||
++	    bridge->stream_id > 3)
++		return -EINVAL;
++
++	return 0;
++}
++
++static int maxim_max929x_validate_csi2_endpoint(struct fwnode_handle *ep)
++{
++	static const u8 lanes[] = { 1, 2, 3, 4 };
++	struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
++	struct v4l2_mbus_config_mipi_csi2 *bus = &vep.bus.mipi_csi2;
++	int ret;
++
++	ret = v4l2_fwnode_endpoint_parse(ep, &vep);
++	if (ret)
++		return ret;
++
++	if (bus->num_data_lanes != ARRAY_SIZE(lanes) || bus->clock_lane ||
++	    memcmp(bus->data_lanes, lanes, sizeof(lanes)))
++		return -EINVAL;
++
++	return 0;
++}
++
++int maxim_max929x_init(struct maxim_max929x *bridge, struct device *dev,
++		       struct fwnode_handle *serializer_ep, struct fwnode_handle *csi_ep)
++{
++	int ret;
++
++	refcount_set(&bridge->refs, 1);
++	ret = devm_add_action_or_reset(dev, maxim_max929x_put, bridge);
++	if (ret)
++		return ret;
++
++	if (!csi_ep || maxim_max929x_parse_stream_id(bridge, serializer_ep) ||
++	    maxim_max929x_validate_csi2_endpoint(csi_ep))
++		return dev_err_probe(dev, -EINVAL, "Invalid GMSL2 or CSI-2 endpoint\n");
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_init);
++
++int maxim_max929x_init_pads(struct maxim_max929x *bridge)
++{
++	struct v4l2_subdev *sd = &bridge->sd;
++
++	sd->internal_ops = &maxim_max929x_internal_ops;
++	sd->flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	sd->entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
++	sd->entity.ops = &maxim_max929x_entity_ops;
++	bridge->pads[MAXIM_MAX929X_SINK].flags = MEDIA_PAD_FL_SINK;
++	bridge->pads[MAXIM_MAX929X_SOURCE].flags = MEDIA_PAD_FL_SOURCE;
++	return media_entity_pads_init(&sd->entity, ARRAY_SIZE(bridge->pads), bridge->pads);
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_init_pads);
++
++int maxim_max929x_register_async(struct maxim_max929x *bridge, struct fwnode_handle *sink)
++{
++	struct v4l2_subdev *sd = &bridge->sd;
++	struct v4l2_async_notifier *nf = &bridge->notifier;
++	struct v4l2_async_connection *asc;
++	int ret;
++
++	v4l2_async_subdev_nf_init(nf, sd);
++	nf->ops = &maxim_max929x_notify_ops;
++	asc = v4l2_async_nf_add_fwnode_remote(nf, sink, struct v4l2_async_connection);
++	if (IS_ERR(asc)) {
++		ret = PTR_ERR(asc);
++		goto clean_nf;
++	}
++
++	ret = v4l2_async_nf_register(nf);
++	if (ret)
++		goto clean_nf;
++
++	ret = v4l2_async_register_subdev(sd);
++	if (!ret)
++		return 0;
++
++	v4l2_async_nf_unregister(nf);
++clean_nf:
++	v4l2_async_nf_cleanup(nf);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_register_async);
++
++void maxim_max929x_unregister(struct maxim_max929x *bridge)
++{
++	v4l2_async_unregister_subdev(&bridge->sd);
++	v4l2_async_nf_unregister(&bridge->notifier);
++	v4l2_async_nf_cleanup(&bridge->notifier);
++}
++EXPORT_SYMBOL_GPL(maxim_max929x_unregister);
++
++MODULE_DESCRIPTION("Maxim MAX929x GMSL2 bridge helpers");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/media/i2c/maxim_max929x.h b/drivers/media/i2c/maxim_max929x.h
+new file mode 100644
+index 0000000..30e10cc
+--- /dev/null
++++ b/drivers/media/i2c/maxim_max929x.h
+@@ -0,0 +1,65 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __MAXIM_MAX929X_H__
++#define __MAXIM_MAX929X_H__
++
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/refcount.h>
++#include <linux/regmap.h>
++#include <media/mipi-csi2.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++#define MAXIM_MAX929X_REG_DEVICE_ID	0x000d
++#define MAXIM_MAX929X_SINK		0
++#define MAXIM_MAX929X_SOURCE		1
++
++struct maxim_max929x {
++	struct v4l2_subdev sd;
++	refcount_t refs;
++	struct media_pad pads[2];
++	struct v4l2_async_notifier notifier;
++	struct regmap *map;
++	u32 stream_id;
++};
++
++static inline struct maxim_max929x *to_maxim_max929x(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct maxim_max929x, sd);
++}
++
++extern const struct regmap_config maxim_max929x_regmap;
++extern const struct v4l2_subdev_video_ops maxim_max929x_video_ops;
++int maxim_max929x_init(struct maxim_max929x *bridge, struct device *dev,
++		       struct fwnode_handle *serializer_ep, struct fwnode_handle *csi_ep);
++int maxim_max929x_read_u32(struct fwnode_handle *node, const char *name,
++			   u32 *value, u32 fallback);
++int maxim_max929x_set_upstream_stream(struct maxim_max929x *bridge, bool enable);
++int maxim_max929x_get_upstream_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
++					  struct v4l2_mbus_frame_desc *fd);
++int maxim_max929x_get_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++			  struct v4l2_subdev_format *fmt);
++int maxim_max929x_init_pads(struct maxim_max929x *bridge);
++int maxim_max929x_register_async(struct maxim_max929x *bridge, struct fwnode_handle *sink);
++void maxim_max929x_unregister(struct maxim_max929x *bridge);
++
++/* Each driver needs its own lock class for nested upstream format queries. */
++static inline int maxim_max929x_register(struct maxim_max929x *bridge,
++					 struct fwnode_handle *sink)
++{
++	int ret;
++
++	ret = maxim_max929x_init_pads(bridge);
++	if (ret)
++		return ret;
++
++	ret = v4l2_subdev_init_finalize(&bridge->sd);
++	if (ret)
++		return ret;
++
++	return maxim_max929x_register_async(bridge, sink);
++}
++
++#endif
