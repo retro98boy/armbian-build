@@ -1,0 +1,162 @@
+From 975b9e679653946f2637dd2921688de5f5ec1b5d Mon Sep 17 00:00:00 2001
+From: retro98boy <retro98boy@qq.com>
+Date: Mon, 21 Dec 2026 20:37:37 +0800
+Subject: [PATCH] media: v4l2: separate node rollback from subdevice release
+
+Roll back only new nodes.
+Keep the module reference until unregister and last close.
+Clear the node before the release callback frees the subdevice.
+---
+ drivers/media/v4l2-core/v4l2-device.c | 74 ++++++++++++++++++++++-----
+ 1 file changed, 60 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/media/v4l2-core/v4l2-device.c b/drivers/media/v4l2-core/v4l2-device.c
+index 67e3073..0ed3ae2 100644
+--- a/drivers/media/v4l2-core/v4l2-device.c
++++ b/drivers/media/v4l2-core/v4l2-device.c
+@@ -178,19 +178,38 @@ static void v4l2_subdev_release(struct v4l2_subdev *sd)
+ 
+ 	if (sd->internal_ops && sd->internal_ops->release)
+ 		sd->internal_ops->release(sd);
+-	sd->devnode = NULL;
+ 	module_put(owner);
+ }
+ 
++/* Last close can run after the parent driver has detached. */
++static DEFINE_SPINLOCK(subdev_node_lock);
++
++struct v4l2_subdev_node {
++	struct video_device vdev;
++	/* Only valid during a single registration attempt. */
++	struct v4l2_subdev_node *previous;
++};
++
+ static void v4l2_device_release_subdev_node(struct video_device *vdev)
+ {
+-	v4l2_subdev_release(video_get_drvdata(vdev));
+-	kfree(vdev);
++	struct v4l2_subdev *sd = video_get_drvdata(vdev);
++	bool release;
++
++	/* Node registration can fail while the subdevice remains registered. */
++	spin_lock(&subdev_node_lock);
++	sd->devnode = NULL;
++	release = !sd->v4l2_dev;
++	spin_unlock(&subdev_node_lock);
++
++	if (release)
++		v4l2_subdev_release(sd);
++	kfree(container_of(vdev, struct v4l2_subdev_node, vdev));
+ }
+ 
+ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
+ 					bool read_only)
+ {
++	struct v4l2_subdev_node *node, *created = NULL;
+ 	struct video_device *vdev;
+ 	struct v4l2_subdev *sd;
+ 	int err;
+@@ -202,15 +221,26 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
+ 		if (!(sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE))
+ 			continue;
+ 
+-		if (sd->devnode)
++		spin_lock(&subdev_node_lock);
++		if (sd->devnode) {
++			bool pending = !video_is_registered(sd->devnode);
++
++			spin_unlock(&subdev_node_lock);
++			if (pending) {
++				err = -EBUSY;
++				goto clean_up;
++			}
+ 			continue;
++		}
++		spin_unlock(&subdev_node_lock);
+ 
+-		vdev = kzalloc_obj(*vdev);
+-		if (!vdev) {
++		node = kzalloc_obj(*node);
++		if (!node) {
+ 			err = -ENOMEM;
+ 			goto clean_up;
+ 		}
+ 
++		vdev = &node->vdev;
+ 		video_set_drvdata(vdev, sd);
+ 		strscpy(vdev->name, sd->name, sizeof(vdev->name));
+ 		vdev->dev_parent = sd->dev;
+@@ -220,14 +250,20 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
+ 		vdev->ctrl_handler = sd->ctrl_handler;
+ 		if (read_only)
+ 			set_bit(V4L2_FL_SUBDEV_RO_DEVNODE, &vdev->flags);
++		spin_lock(&subdev_node_lock);
+ 		sd->devnode = vdev;
++		spin_unlock(&subdev_node_lock);
+ 		err = __video_register_device(vdev, VFL_TYPE_SUBDEV, -1, 1,
+ 					      sd->owner);
+ 		if (err < 0) {
++			spin_lock(&subdev_node_lock);
+ 			sd->devnode = NULL;
+-			kfree(vdev);
++			spin_unlock(&subdev_node_lock);
++			kfree(node);
+ 			goto clean_up;
+ 		}
++		node->previous = created;
++		created = node;
+ #if defined(CONFIG_MEDIA_CONTROLLER)
+ 		sd->entity.info.dev.major = VIDEO_MAJOR;
+ 		sd->entity.info.dev.minor = vdev->minor;
+@@ -250,10 +286,10 @@ int __v4l2_device_register_subdev_nodes(struct v4l2_device *v4l2_dev,
+ 	return 0;
+ 
+ clean_up:
+-	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
+-		if (!sd->devnode)
+-			break;
+-		video_unregister_device(sd->devnode);
++	while (created) {
++		node = created;
++		created = node->previous;
++		video_unregister_device(&node->vdev);
+ 	}
+ 
+ 	return err;
+@@ -263,6 +299,7 @@ EXPORT_SYMBOL_GPL(__v4l2_device_register_subdev_nodes);
+ void v4l2_device_unregister_subdev(struct v4l2_subdev *sd)
+ {
+ 	struct v4l2_device *v4l2_dev;
++	struct video_device *vdev;
+ 
+ 	/* return if it isn't registered */
+ 	if (sd == NULL || sd->v4l2_dev == NULL)
+@@ -276,7 +313,6 @@ void v4l2_device_unregister_subdev(struct v4l2_subdev *sd)
+ 
+ 	if (sd->internal_ops && sd->internal_ops->unregistered)
+ 		sd->internal_ops->unregistered(sd);
+-	sd->v4l2_dev = NULL;
+ 
+ #if defined(CONFIG_MEDIA_CONTROLLER)
+ 	if (v4l2_dev->mdev) {
+@@ -287,8 +323,18 @@ void v4l2_device_unregister_subdev(struct v4l2_subdev *sd)
+ 		media_device_unregister_entity(&sd->entity);
+ 	}
+ #endif
+-	if (sd->devnode)
+-		video_unregister_device(sd->devnode);
++	/* The last close of a rolled-back node may run concurrently. */
++	spin_lock(&subdev_node_lock);
++	sd->v4l2_dev = NULL;
++	vdev = sd->devnode;
++	if (vdev && !video_is_registered(vdev)) {
++		spin_unlock(&subdev_node_lock);
++		return;
++	}
++	spin_unlock(&subdev_node_lock);
++
++	if (vdev)
++		video_unregister_device(vdev);
+ 	else
+ 		v4l2_subdev_release(sd);
+ }
