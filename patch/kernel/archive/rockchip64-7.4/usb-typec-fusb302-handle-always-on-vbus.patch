@@ -1,0 +1,95 @@
+Subject: usb: typec: fusb302: handle always-on VBUS on internal links
+
+Report VBUS according to the source state on permanent internal links.
+This lets TCPM attach a sink when the supply stays on.
+
+Rebase for Linux 7.4. Preserve upstream runtime PM and managed cleanup.
+
+---
+diff --git a/drivers/usb/typec/tcpm/fusb302.c b/drivers/usb/typec/tcpm/fusb302.c
+index 8092bf7..b73fc6a 100644
+--- a/drivers/usb/typec/tcpm/fusb302.c
++++ b/drivers/usb/typec/tcpm/fusb302.c
+@@ -105,6 +105,7 @@ struct fusb302_chip {
+ 	/* port status */
+ 	bool vconn_on;
+ 	bool vbus_on;
++	bool always_on_vbus;
+ 	bool charge_on;
+ 	bool pd_rx_on;
+ 	bool vbus_present;
+@@ -509,7 +510,8 @@ static int tcpm_get_vbus(struct tcpc_dev *dev)
+ 	int ret = 0;
+ 
+ 	mutex_lock(&chip->lock);
+-	ret = chip->vbus_present ? 1 : 0;
++	ret = chip->vbus_present &&
++	      (!chip->always_on_vbus || chip->vbus_on);
+ 	mutex_unlock(&chip->lock);
+ 
+ 	return ret;
+@@ -891,6 +893,8 @@ static int tcpm_set_vbus(struct tcpc_dev *dev, bool on, bool charge)
+ 		}
+ 		chip->vbus_on = on;
+ 		fusb302_log(chip, "vbus := %s", str_on_off(on));
++		if (chip->always_on_vbus && chip->tcpm_port)
++			tcpm_vbus_change(chip->tcpm_port);
+ 	}
+ 	if (chip->charge_on == charge)
+ 		fusb302_log(chip, "charge is already %s", str_on_off(charge));
+@@ -1864,11 +1868,22 @@ static void fusb302_fwnode_put(void *data)
+ 	fwnode_handle_put(chip->tcpc_dev.fwnode);
+ }
+ 
++static void fusb302_clear_port(void *data)
++{
++	struct fusb302_chip *chip = data;
++
++	/* TCPM can call set_vbus after stopping its event worker. */
++	mutex_lock(&chip->lock);
++	chip->tcpm_port = NULL;
++	mutex_unlock(&chip->lock);
++}
++
+ static int fusb302_probe(struct i2c_client *client)
+ {
+ 	struct fusb302_chip *chip;
+ 	struct i2c_adapter *adapter = client->adapter;
+ 	struct auxiliary_device *bridge_dev;
++	struct tcpm_port *port;
+ 	struct device *dev = &client->dev;
+ 	const char *name;
+ 	int ret = 0;
+@@ -1902,6 +1917,9 @@ static int fusb302_probe(struct i2c_client *client)
+ 			return PTR_ERR(chip->extcon);
+ 	}
+ 
++	/* Permanent internal links can keep VBUS high during attach. */
++	chip->always_on_vbus = device_property_read_bool(dev, "fcs,always-on-vbus");
++
+ 	chip->vbus = devm_regulator_get(chip->dev, "vbus");
+ 	if (IS_ERR(chip->vbus))
+ 		return PTR_ERR(chip->vbus);
+@@ -1937,11 +1955,19 @@ static int fusb302_probe(struct i2c_client *client)
+ 		return dev_err_probe(chip->dev, PTR_ERR(bridge_dev),
+ 				     "failed to alloc bridge\n");
+ 
+-	chip->tcpm_port = devm_tcpm_register_port(&client->dev, &chip->tcpc_dev);
+-	if (IS_ERR(chip->tcpm_port))
+-		return dev_err_probe(dev, PTR_ERR(chip->tcpm_port),
++	port = devm_tcpm_register_port(&client->dev, &chip->tcpc_dev);
++	if (IS_ERR(port))
++		return dev_err_probe(dev, PTR_ERR(port),
+ 				    "cannot register tcpm port\n");
+ 
++	mutex_lock(&chip->lock);
++	chip->tcpm_port = port;
++	mutex_unlock(&chip->lock);
++
++	ret = devm_add_action_or_reset(dev, fusb302_clear_port, chip);
++	if (ret)
++		return ret;
++
+ 	ret = devm_delayed_work_autocancel(dev, &chip->bc_lvl_handler,
+ 					   fusb302_bc_lvl_handler_work);
+ 	if (ret < 0)

@@ -88,7 +88,6 @@ dtbo-$(CONFIG_ARCH_ROCKCHIP) += \
 	rockchip-rk3568-hk-uart0-rts_cts.dtbo \
 	rockchip-rk3568-hk-uart1.dtbo \
 	rockchip-rk3568-rock-3a-disable-uart2.dtbo \
-	rockchip-rk3588s-elo-backpack5-evt.dtbo \
 	rockchip-rk3588-fanctrl.dtbo \
 	rockchip-rk3588-rock-5-itx-pwm-fan.dtbo \
 	rockchip-rk3588-sata0.dtbo \

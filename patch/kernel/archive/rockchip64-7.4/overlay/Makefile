@@ -2,6 +2,9 @@
 # Overlay names: see "Device tree overlay names" in config/boards/README.md of armbian/build.
 dtbo-$(CONFIG_ARCH_ROCKCHIP) += \
 	hinlink-h88k-240x135-lcd.dtbo \
+	lckfb-tspi-1m-dsi-c42388916.dtbo \
+	lckfb-tspi-1m-exp39-4g-hub.dtbo \
+	lckfb-tspi-1m-npu.dtbo \
 	lckfb-tspi-3m-dsi-1200x1920-10-1inch.dtbo \
 	lckfb-tspi-3m-dsi-c41409463.dtbo \
 	lckfb-tspi-3m-dsi-c42388916.dtbo \
@@ -62,6 +65,7 @@ dtbo-$(CONFIG_ARCH_ROCKCHIP) += \
 	rockchip-rk3566-opp-2ghz.dtbo \
 	rockchip-rk3566-eltay-rm66-pdm.dtbo \
 	rockchip-rk3566-eltay-rm66-pocketterm35-touch-5d.dtbo \
+	rockchip-rk3566-eltay-rm66-usb-gadget.dtbo \
 	rockchip-rk3566-i2c3-m0.dtbo \
 	rockchip-rk3566-i2c4-m0.dtbo \
 	rockchip-rk3566-pwm7.dtbo \
@@ -85,6 +89,7 @@ dtbo-$(CONFIG_ARCH_ROCKCHIP) += \
 	rockchip-rk3568-hk-uart0-rts_cts.dtbo \
 	rockchip-rk3568-hk-uart1.dtbo \
 	rockchip-rk3568-rock-3a-disable-uart2.dtbo \
+	rockchip-rk3588s-elo-backpack5-evt.dtbo \
 	rockchip-rk3588-fanctrl.dtbo \
 	rockchip-rk3588-rock-5-itx-pwm-fan.dtbo \
 	rockchip-rk3588-sata0.dtbo \
