@@ -1100,6 +1100,7 @@
 		power-role = "source";
 		data-role = "dual";
 		self-powered;
+		vbus-supply = <&pm8150b_vbus>;
 
 		source-pdos = <PDO_FIXED(5000, 3000,
 					 PDO_FIXED_DUAL_ROLE |
