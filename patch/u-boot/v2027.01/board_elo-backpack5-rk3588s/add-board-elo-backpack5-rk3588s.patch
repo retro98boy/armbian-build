@@ -162,7 +162,7 @@ index 00000000000..6cd36db261a
 +CONFIG_ERRNO_STR=y
 diff --git a/dts/upstream/src/arm64/rockchip/rk3588s-elo-backpack5.dts b/dts/upstream/src/arm64/rockchip/rk3588s-elo-backpack5.dts
 new file mode 100644
-index 00000000000..7564499871b
+index 00000000000..55fd5f160ba
 --- /dev/null
 +++ b/dts/upstream/src/arm64/rockchip/rk3588s-elo-backpack5.dts
 @@ -0,0 +1,1181 @@
@@ -900,7 +900,7 @@ index 00000000000..7564499871b
 +		gpio-controller;
 +		#gpio-cells = <2>;
 +		interrupt-parent = <&gpio0>;
-+		interrupts = <7 IRQ_TYPE_LEVEL_LOW>;
++		interrupts = <RK_PA7 IRQ_TYPE_LEVEL_LOW>;
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&pmic_pins>, <&rk806_dvs1_null>,
 +			    <&rk806_dvs2_null>, <&rk806_dvs3_null>;

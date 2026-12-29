@@ -92,10 +92,10 @@ index 00000000..7653305a
 +CONFIG_ERRNO_STR=y
 diff --git a/dts/upstream/src/arm64/rockchip/rk3399-et1020.dts b/dts/upstream/src/arm64/rockchip/rk3399-et1020.dts
 new file mode 100644
-index 00000000..8f120019
+index 00000000..91e5b899
 --- /dev/null
 +++ b/dts/upstream/src/arm64/rockchip/rk3399-et1020.dts
-@@ -0,0 +1,871 @@
+@@ -0,0 +1,872 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2017 Fuzhou Rockchip Electronics Co., Ltd.
@@ -104,6 +104,7 @@ index 00000000..8f120019
 +
 +/dts-v1/;
 +
++#include <dt-bindings/clock/rockchip,rk808.h>
 +#include <dt-bindings/input/linux-event-codes.h>
 +#include <dt-bindings/pwm/pwm.h>
 +#include <dt-bindings/leds/common.h>
@@ -247,7 +248,7 @@ index 00000000..8f120019
 +
 +	sdio_pwrseq: sdio-pwrseq {
 +		compatible = "mmc-pwrseq-simple";
-+		clocks = <&rk818 1>;
++		clocks = <&rk818 RK808_CLKOUT1>;
 +		clock-names = "ext_clock";
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&wifi_enable_h>;
@@ -295,7 +296,7 @@ index 00000000..8f120019
 +
 +	vdd_log: regulator-vdd-log {
 +		compatible = "pwm-regulator";
-+		pwms = <&pwm2 0 25000 1>;
++		pwms = <&pwm2 0 25000 PWM_POLARITY_INVERTED>;
 +		regulator-name = "vdd_log";
 +		regulator-always-on;
 +		regulator-boot-on;
@@ -904,7 +905,7 @@ index 00000000..8f120019
 +
 +	bluetooth {
 +		compatible = "brcm,bcm4345c5";
-+		clocks = <&rk818 1>;
++		clocks = <&rk818 RK808_CLKOUT1>;
 +		clock-names = "lpo";
 +		device-wakeup-gpios = <&gpio2 RK_PD2 GPIO_ACTIVE_HIGH>;
 +		host-wakeup-gpios = <&gpio0 RK_PA4 GPIO_ACTIVE_HIGH>;

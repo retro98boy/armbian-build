@@ -92,10 +92,10 @@ index 00000000..ff383aa6
 +CONFIG_ERRNO_STR=y
 diff --git a/dts/upstream/src/arm64/rockchip/rk3399-tn3399-v3.dts b/dts/upstream/src/arm64/rockchip/rk3399-tn3399-v3.dts
 new file mode 100644
-index 00000000..6a74068a
+index 00000000..7f1abfb0
 --- /dev/null
 +++ b/dts/upstream/src/arm64/rockchip/rk3399-tn3399-v3.dts
-@@ -0,0 +1,893 @@
+@@ -0,0 +1,894 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2017 Fuzhou Rockchip Electronics Co., Ltd.
@@ -104,6 +104,7 @@ index 00000000..6a74068a
 +
 +/dts-v1/;
 +
++#include <dt-bindings/clock/rockchip,rk808.h>
 +#include <dt-bindings/input/linux-event-codes.h>
 +#include <dt-bindings/pwm/pwm.h>
 +#include <dt-bindings/leds/common.h>
@@ -212,7 +213,7 @@ index 00000000..6a74068a
 +
 +	sdio_pwrseq: sdio-pwrseq {
 +		compatible = "mmc-pwrseq-simple";
-+		clocks = <&rk808 1>;
++		clocks = <&rk808 RK808_CLKOUT1>;
 +		clock-names = "ext_clock";
 +		pinctrl-names = "default";
 +		pinctrl-0 = <&wifi_enable_h>;
@@ -322,7 +323,7 @@ index 00000000..6a74068a
 +
 +	vdd_log: regulator-vdd-log {
 +		compatible = "pwm-regulator";
-+		pwms = <&pwm2 0 25000 1>;
++		pwms = <&pwm2 0 25000 PWM_POLARITY_INVERTED>;
 +		pwm-supply = <&vcc3v3_sys>;
 +		regulator-name = "vdd_log";
 +		regulator-always-on;
@@ -442,7 +443,7 @@ index 00000000..6a74068a
 +		compatible = "rockchip,rk808";
 +		reg = <0x1b>;
 +		interrupt-parent = <&gpio1>;
-+		interrupts = <21 IRQ_TYPE_LEVEL_LOW>;
++		interrupts = <RK_PC5 IRQ_TYPE_LEVEL_LOW>;
 +		#clock-cells = <1>;
 +		clock-output-names = "xin32k", "rk808-clkout2";
 +		pinctrl-names = "default";
@@ -926,7 +927,7 @@ index 00000000..6a74068a
 +
 +	bluetooth {
 +		compatible = "brcm,bcm4345c5";
-+		clocks = <&rk808 1>;
++		clocks = <&rk808 RK808_CLKOUT1>;
 +		clock-names = "lpo";
 +		device-wakeup-gpios = <&gpio2 RK_PD2 GPIO_ACTIVE_HIGH>;
 +		host-wakeup-gpios = <&gpio0 RK_PA4 GPIO_ACTIVE_HIGH>;
